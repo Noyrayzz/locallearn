@@ -149,10 +149,10 @@ def main() -> int:
         os.environ.setdefault("LOCALLEARN_UPLOAD_ROOT", str(tmp))
         engine = pipe.Pipe()
         try:
-            _path, pages, _digest = engine._open_pdf([{
+            _path, pages, _digest = asyncio.run(engine._open_pdf([{
                 "type": "file",
                 "file": {"filename": big.name, "path": str(big)},
-            }])
+            }]))
         except pipe.PDFError as exc:
             check("summary budget test reaches the pipe", False, str(exc)[:60])
         else:
@@ -167,6 +167,58 @@ def main() -> int:
             )
             check("over-budget range is refused with a message",
                   "batas" in reply and "langkah" in reply, reply[:64])
+
+        # 7. the summary escaper must not flatten the structure the prompt asks for
+        structured = "## Peta Konsep\n- satu\n- dua\n\n## Poin Inti\n1. tiga"
+        kept = pipe._safe_block(structured)
+        check("summary keeps headings and line breaks",
+              "## Peta Konsep" in kept and kept.count("\n") >= 4 and "- satu" in kept,
+              repr(kept[:40]))
+        hostile_block = "## Judul\n![x](http://a.invalid/p.png)\n[klik](http://b.invalid)"
+        safe_block = pipe._safe_block(hostile_block)
+        check("summary cannot carry an image or link",
+              "![" not in safe_block and "](" not in safe_block,
+              repr(safe_block[:44]))
+        check("ordinary angular prose is not treated as markup",
+              not pipe._has_markup("nilai x<y and z>w, lihat http://contoh.id"),
+              "x<y and z>w")
+        check("a real img tag is still rejected as markup",
+              pipe._has_markup('lihat <img src="http://a.invalid/x.png">'),
+              "<img>")
+
+    # 8. page labels come from the PDF and must be escaped wherever they are shown
+    with tempfile.TemporaryDirectory() as tmp:
+        poisoned = pathlib.Path(tmp) / "labels.pdf"
+        doc = pymupdf.open()
+        for i in range(40):
+            page = doc.new_page()
+            page.insert_textbox(
+                pymupdf.Rect(40, 40, 555, 800),
+                f"Bab {i + 1}\n\n" + "fotosintesis memakai klorofil untuk menyerap cahaya. " * 20,
+                fontsize=9,
+            )
+
+        # Labels are arbitrary strings in the /PageLabels number tree; a prefix
+        # is enough to carry Markdown image syntax into the chat pane.
+        doc.set_page_labels([{
+            "startpage": 0,
+            "prefix": "![x](http://attacker.invalid/p.png) ",
+            "style": "D",
+            "firstpagenum": 1,
+        }])
+        doc.save(poisoned)
+        doc.close()
+        os.environ["LOCALLEARN_UPLOAD_ROOT"] = tmp
+        engine = pipe.Pipe()
+        _p, pages, digest = asyncio.run(engine._open_pdf([{
+            "type": "file",
+            "file": {"filename": poisoned.name, "path": str(poisoned)},
+        }], {"id": "u1", "role": "user"}))
+        reply = asyncio.run(
+            engine._mode_summary("ringkas hlm 1-40", pages, digest, "chat-y", object())
+        )
+        check("a hostile page label cannot render as an image",
+              "![" not in reply and "](" not in reply, reply[:52])
 
     passed = sum(1 for ok, _, _ in results if ok)
     total = len(results)

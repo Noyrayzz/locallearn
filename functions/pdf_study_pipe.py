@@ -251,20 +251,31 @@ _STOPWORDS = {
     "with", "that", "this", "from", "into", "which", "were", "was", "are",
 }
 
-_HTML_TAG_RE = re.compile(r"<\s*/?\s*[A-Za-z!][^>]*>")
-_MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\s*\([^)]*\)")
-_URL_RE = re.compile(r"\bhttps?://", re.I)
+_HTML_TAG_RE = re.compile(
+    r"<\s*/?\s*(?:a|abbr|audio|body|br|button|canvas|code|div|embed|form|frame|"
+    r"h[1-6]|head|html|iframe|img|input|link|meta|object|p|picture|pre|script|"
+    r"source|span|style|svg|table|td|textarea|tr|video)\b[^>]{0,400}>",
+    re.I,
+)
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
+_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
 
 
 def _has_markup(value: str) -> bool:
-    """True when model text contains something the chat would render actively.
+    """True when model text carries something the chat would act on.
 
-    HTML tags, Markdown links/images and bare URLs are the carriers that turn
-    model prose into a request the reader's browser makes. Ordinary prose --
-    parentheses, quotes, a stray asterisk -- is left alone.
+    Only constructs that a browser renders or fetches count: a real HTML tag,
+    or Markdown link/image syntax. Plain prose that merely looks angular
+    ("x<y and z>w") and a bare URL are not rejected -- the escaper already
+    prevents them from becoming active, and rejecting them would throw away
+    good study material.
     """
     text = str(value or "")
-    return bool(_HTML_TAG_RE.search(text) or _MD_LINK_RE.search(text) or _URL_RE.search(text))
+    return bool(
+        _HTML_TAG_RE.search(text)
+        or _MD_IMAGE_RE.search(text)
+        or _MD_LINK_RE.search(text)
+    )
 
 
 def _distractor_lifted_from(option: str, nquote: str) -> bool:
@@ -366,15 +377,42 @@ def _classify_page(text: str) -> str:
     return "body"
 
 
-def _extract_pages(path: str | Path) -> list[Page]:
-    """Read page text with labels preserved. Raises PDFError with a user message."""
+MAX_PDF_BYTES = 200 * 1024 * 1024
+
+
+def _read_pdf_bytes(path: str | Path) -> bytes:
+    """Read an upload once, under a size cap.
+
+    The bytes are what gets parsed and what gets hashed, so the file cannot be
+    swapped between the containment check and the parse.
+    """
     path = Path(path)
     if path.suffix.lower() != ".pdf":
         raise PDFError("Format file tidak didukung. Gunakan PDF.")
-    if not path.exists():
-        raise PDFError("File tidak ditemukan. Unggah ulang PDF-nya.")
     try:
-        doc = pymupdf.open(path)
+        size = path.stat().st_size
+    except OSError:
+        raise PDFError("File tidak ditemukan. Unggah ulang PDF-nya.")
+    if size > MAX_PDF_BYTES:
+        raise PDFError(
+            f"PDF-nya terlalu besar ({size / 1024 / 1024:.0f} MB). Batasnya "
+            f"{MAX_PDF_BYTES // (1024 * 1024)} MB."
+        )
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        raise PDFError("File PDF-nya tidak bisa dibuka dari server. Coba unggah ulang.")
+
+
+def _extract_pages(source: bytes | str | Path) -> list[Page]:
+    """Read page text with labels preserved. Raises PDFError with a user message."""
+    if isinstance(source, (bytes, bytearray)):
+        data = bytes(source)
+    else:
+        data = _read_pdf_bytes(source)
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
     except Exception:
         raise PDFError("PDF rusak atau terkunci. Coba simpan ulang file-nya.")
     try:
@@ -475,27 +513,82 @@ def _resolve_upload_path(raw: str, extra_roots: list[Path] | None = None) -> Pat
     return real
 
 
-def _safe_text(value: str, limit: int = 4000) -> str:
-    """Neutralise markup in model-authored text before it reaches chat markdown.
+async def _require_file_owner(item: dict, user: dict | None) -> None:
+    """Refuse an attachment whose server-side record belongs to someone else.
 
-    The chat renders the returned string as Markdown (and, for images, fetches
-    URLs), so prose the model produced from a PDF must not be able to emit
-    links, images, HTML or emphasis. Formatting this module adds itself is
-    applied after escaping.
+    Containment stops a request from naming an arbitrary path; this stops a
+    second account on the same instance from reading the first account's
+    upload by pointing at it inside the uploads root. Only enforceable when the
+    item carries the file id the server issued and a caller identity exists.
+    """
+    if not user:
+        return
+    inner = item.get("file") or {}
+    file_id = inner.get("id") or item.get("id")
+    if not file_id:
+        return
+    try:
+        import inspect
+
+        from open_webui.models.files import Files
+
+        # This model method is a coroutine in the pinned release and a plain
+        # call in older ones; support both instead of guessing.
+        pending = Files.get_file_by_id(file_id)
+        record = await pending if inspect.isawaitable(pending) else pending
+    except BaseException:
+        # Model unavailable (older pin, import problem): containment still
+        # holds, and this check is an addition, not the only barrier.
+        return
+    if record is None:
+        return
+    user_id = user.get("id")
+    if record.user_id == user_id or user.get("role") == "admin":
+        return
+    raise PDFError("PDF itu bukan milik akun ini. Unggah ulang dari akun kamu sendiri.")
+
+
+def _safe_inline(value: str, limit: int = 4000) -> str:
+    """Neutralise markup in model-authored text that becomes ONE chat line.
+
+    Used for quiz fields and page labels: the chat renders the result as
+    Markdown, so prose derived from a PDF must not be able to emit links,
+    images, HTML or emphasis.
     """
     text = str(value or "")
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
-    text = (
-        text.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     for ch in ("\\", "`", "*", "_", "[", "]", "(", ")", "#", "!", "|", "~"):
         text = text.replace(ch, "\\" + ch)
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) > limit:
         text = text[: limit - 1].rstrip() + "…"
     return text
+
+
+def _safe_block(value: str, limit: int = 12000) -> str:
+    """Neutralise the dangerous parts of multi-line model text.
+
+    Same threat as _safe_inline, but a summary needs its line structure: the
+    prompt asks for a concept map and numbered points, and collapsing every
+    newline turns the whole reply into one unreadable paragraph. Headings,
+    bullet markers and emphasis stay (they cannot fetch anything); HTML tags
+    and link/image syntax are broken, because those make the reader's browser
+    issue a request.
+    """
+    text = str(value or "")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # Split the two-token sequences Markdown needs, without touching the words.
+    text = text.replace("![", "! [").replace("](", "] (")
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if len(text) > limit:
+        text = text[:limit].rsplit("\n", 1)[0].rstrip() + "\n\n…"
+    return text
+
+
+# Single-line escaper under its original name; call sites stay unchanged.
+_safe_text = _safe_inline
 
 
 def _body_pages(pages: list[Page]) -> list[Page]:
@@ -731,6 +824,10 @@ class _OllamaClient:
 # Cache and session state (FR-07, FR-11)
 # --------------------------------------------------------------------------- #
 
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -835,6 +932,7 @@ class Pipe:
         __chat_id__: str | None = None,
         __event_emitter__=None,
         __task__: str | None = None,
+        __user__: dict | None = None,
     ):
         mode = (body.get("model") or "").split(".", 1)[-1] or "ringkasan"
         metadata = __metadata__ or {}
@@ -862,7 +960,7 @@ class Pipe:
             })
 
         try:
-            pdf_path, pages, file_hash = self._open_pdf(files)
+            pdf_path, pages, file_hash = await self._open_pdf(files, __user__)
         except PDFError as exc:
             return str(exc)
 
@@ -886,7 +984,7 @@ class Pipe:
         return "Mode tidak dikenal. Pilih Ringkasan atau Kuis dari daftar model."
 
     # -- PDF in ------------------------------------------------------------
-    def _open_pdf(self, files: list) -> tuple[Path, list[Page], str]:
+    async def _open_pdf(self, files: list, user: dict | None = None) -> tuple[Path, list[Page], str]:
         pdf_items = [
             f for f in files
             if (f.get("type") in (None, "file"))
@@ -917,13 +1015,15 @@ class Pipe:
             str(raw_path),
             [Path(self.valves.UPLOAD_ROOT)] if self.valves.UPLOAD_ROOT else None,
         )
-        pages = _usable_pages(_extract_pages(path))
+        await _require_file_owner(item, user)
+        data = _read_pdf_bytes(path)
+        pages = _usable_pages(_extract_pages(data))
         if not _body_pages(pages):
             raise PDFError(
                 "Tidak ada halaman berisi teks yang bisa dipelajari di PDF ini. "
                 "Kalau ini hasil scan, OCR belum didukung."
             )
-        return path, pages, _sha256_file(path)
+        return path, pages, _sha256_bytes(data)
 
     # -- Mode 1: staged summary (FR-06, FR-07) -----------------------------
     async def _mode_summary(
@@ -938,7 +1038,7 @@ class Pipe:
         selected = [p for p in pages if first <= p.number <= last]
         if not _body_pages(selected):
             raise_ = (
-                f"Rentang {selected[0].label}–{selected[-1].label} tidak berisi teks materi "
+                f"Rentang {_safe_inline(selected[0].label, 80)}–{_safe_inline(selected[-1].label, 80)} tidak berisi teks materi "
                 "yang bisa diringkas (mungkin daftar isi atau halaman kosong)."
             )
             return raise_
@@ -954,7 +1054,7 @@ class Pipe:
             return (
                 f"Rentang ini butuh {len(chunks)} langkah ringkasan, di atas batas "
                 f"{MAX_SUMMARY_CHUNKS} per permintaan. Minta rentang yang lebih pendek "
-                f"(sampai halaman {covered}) lalu lanjutkan dari halaman berikutnya."
+                f"(sampai halaman {_safe_inline(covered, 80)}) lalu lanjutkan dari halaman berikutnya."
             )
         partials: list[str] = []
         for i, chunk in enumerate(chunks, 1):
@@ -1276,7 +1376,13 @@ def _feedback_for(problems: list[str]) -> str:
         "key_not_in_quote": "pastikan jawaban benar benar-benar muncul di source_quote",
         "distractor_in_quote": "buat pengecoh dengan kata-kata yang tidak ada di teks",
     }
-    picked = [hints.get(p.split(":")[0]) for p in problems]
+    picked = []
+    for problem in problems:
+        key = problem.split(":")[0]
+        if key.startswith("markup_in_"):
+            picked.append("tulis soal dengan teks biasa: tanpa HTML, tanpa tautan, tanpa gambar")
+            continue
+        picked.append(hints.get(key))
     return "; ".join(h for h in picked if h)
 
 
@@ -1286,6 +1392,9 @@ def _render_summary(payload: dict, cached: bool) -> str:
         f"\n\n> {len(stats)} panggilan model, total {sum(s['elapsed_s'] for s in stats):.1f} s."
         if stats else ""
     )
-    # The body is model prose derived from a PDF: only the Markdown this module
-    # writes itself is allowed to be active formatting.
-    return f"# Ringkasan {_safe_text(payload['range'], 120)}\n\n{_safe_text(payload['body'], 12000)}{note}"
+    # The body is model prose derived from a PDF: headings and list markers may
+    # stay, but nothing in it may become a link, an image or HTML.
+    return (
+        f"# Ringkasan {_safe_inline(payload['range'], 120)}\n\n"
+        f"{_safe_block(payload['body'], 12000)}{note}"
+    )

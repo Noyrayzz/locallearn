@@ -30,7 +30,9 @@ echo "Membuka Open WebUI di http://localhost:$PORT (Ctrl+C untuk berhenti)."
 
 export DATA_DIR="$DATA"
 export BYPASS_EMBEDDING_AND_RETRIEVAL=true
-export ENABLE_SIGNUP=true
+# Satu pengguna: signup terbuka = siapa pun yang bisa menjangkau port ini
+# bisa membuat akun. Nyalakan hanya kalau memang mau multi-user.
+export ENABLE_SIGNUP=false
 
 # Session-signing key: generated once per installation, never a repository
 # constant (a published key decrypts stored MFA/OAuth/valve secrets).
@@ -39,6 +41,11 @@ if [ ! -s "$SECRET_FILE" ]; then
   mkdir -p "$LL_HOME"
   (umask 077; python3 -c 'import secrets;print(secrets.token_hex(32))' > "$SECRET_FILE")
 fi
-export WEBUI_SECRET_KEY="$(cat "$SECRET_FILE")"
+WEBUI_SECRET_KEY="$(cat "$SECRET_FILE")"
+if [ -z "$WEBUI_SECRET_KEY" ]; then
+  echo "ERROR: kunci sesi kosong di $SECRET_FILE. Hapus file itu lalu jalankan ulang." >&2
+  exit 1
+fi
+export WEBUI_SECRET_KEY
 
 exec "$VENV/bin/open-webui" serve --port "$PORT"

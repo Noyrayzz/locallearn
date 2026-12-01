@@ -108,13 +108,20 @@ say "    Open WebUI akan dijalankan sebentar di latar belakang untuk memasang Pi
 (
   export DATA_DIR="$DATA"
   export BYPASS_EMBEDDING_AND_RETRIEVAL=true
-  export ENABLE_SIGNUP=true
+  # Satu pengguna: signup terbuka = siapa pun yang bisa menjangkau port ini
+# bisa membuat akun. Nyalakan hanya kalau memang mau multi-user.
+export ENABLE_SIGNUP=false
   mkdir -p "$LL_HOME"
   SECRET_FILE="$LL_HOME/secret.key"
   if [ ! -s "$SECRET_FILE" ]; then
     (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(32))' > "$SECRET_FILE")
   fi
-  export WEBUI_SECRET_KEY="$(cat "$SECRET_FILE")"
+  WEBUI_SECRET_KEY="$(cat "$SECRET_FILE")"
+if [ -z "$WEBUI_SECRET_KEY" ]; then
+  echo "ERROR: kunci sesi kosong di $SECRET_FILE. Hapus file itu lalu jalankan ulang." >&2
+  exit 1
+fi
+export WEBUI_SECRET_KEY
   "$VENV/bin/open-webui" serve --port "$PORT"
 ) >"$LL_HOME/open-webui-install.log" 2>&1 &
 OWUI_PID=$!
