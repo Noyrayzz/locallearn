@@ -113,7 +113,7 @@ say "    Open WebUI akan dijalankan sebentar di latar belakang untuk memasang Pi
 export ENABLE_SIGNUP=false
   mkdir -p "$LL_HOME"
   SECRET_FILE="$LL_HOME/secret.key"
-  if [ ! -s "$SECRET_FILE" ]; then
+  if [ ! -s "$SECRET_FILE" ] || [ "$(wc -c < "$SECRET_FILE")" -lt 64 ]; then
     (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(32))' > "$SECRET_FILE")
   fi
   WEBUI_SECRET_KEY="$(cat "$SECRET_FILE")"

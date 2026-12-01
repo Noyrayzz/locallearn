@@ -186,6 +186,24 @@ def main() -> int:
               pipe._has_markup('lihat <img src="http://a.invalid/x.png">'),
               "<img>")
 
+        check("any real HTML tag counts as markup",
+              pipe._has_markup("<b>halo</b>") and pipe._has_markup("</template>"),
+              "<b>")
+        ref = pipe._safe_block("[ref]: http://a.invalid/x\n\n[klik][ref] dan https://b.invalid")
+        import re as _re
+        check("reference links and bare URLs cannot stay clickable",
+              "http&#58;" in ref and "https&#58;" in ref
+              and not _re.search(r"(?<!\\)\[ref\]:", ref),
+              repr(ref[:46]))
+        try:
+            asyncio.run(engine._open_pdf([{
+                "type": "file",
+                "file": {"filename": "big.pdf", "path": str(big)},
+            }], {"id": "u2", "role": "user"}))
+            check("an attachment without a verifiable file id is refused", False, "accepted")
+        except pipe.PDFError as exc:
+            check("an attachment without a verifiable file id is refused", True, str(exc)[:44])
+
     # 8. page labels come from the PDF and must be escaped wherever they are shown
     with tempfile.TemporaryDirectory() as tmp:
         poisoned = pathlib.Path(tmp) / "labels.pdf"
@@ -213,7 +231,7 @@ def main() -> int:
         _p, pages, digest = asyncio.run(engine._open_pdf([{
             "type": "file",
             "file": {"filename": poisoned.name, "path": str(poisoned)},
-        }], {"id": "u1", "role": "user"}))
+        }]))
         reply = asyncio.run(
             engine._mode_summary("ringkas hlm 1-40", pages, digest, "chat-y", object())
         )

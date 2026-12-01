@@ -252,10 +252,9 @@ _STOPWORDS = {
 }
 
 _HTML_TAG_RE = re.compile(
-    r"<\s*/?\s*(?:a|abbr|audio|body|br|button|canvas|code|div|embed|form|frame|"
-    r"h[1-6]|head|html|iframe|img|input|link|meta|object|p|picture|pre|script|"
-    r"source|span|style|svg|table|td|textarea|tr|video)\b[^>]{0,400}>",
-    re.I,
+    # A tag starts at a position that is not inside a word ("x<y and z>w" is
+    # prose, not markup) and its name is followed by attributes or the close.
+    r"(?<![A-Za-z0-9_])<\s*/?\s*[A-Za-z][A-Za-z0-9-]{0,20}(?:\s[^>]{0,400})?>",
 )
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
 _MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
@@ -377,7 +376,7 @@ def _classify_page(text: str) -> str:
     return "body"
 
 
-MAX_PDF_BYTES = 200 * 1024 * 1024
+MAX_PDF_BYTES = 64 * 1024 * 1024
 
 
 def _read_pdf_bytes(path: str | Path) -> bytes:
@@ -400,9 +399,26 @@ def _read_pdf_bytes(path: str | Path) -> bytes:
         )
     try:
         with open(path, "rb") as handle:
-            return handle.read()
+            # The size check above looked at the name; this is what we actually
+            # got, and the identity is re-checked on the open handle so a file
+            # swapped in between is refused rather than parsed.
+            opened = os.fstat(handle.fileno())
+            try:
+                named = path.lstat()
+            except OSError:
+                raise PDFError("File PDF-nya tidak bisa dibuka dari server. Coba unggah ulang.")
+            if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
+                raise PDFError("Berkas berubah saat dibuka. Unggah ulang PDF-nya.")
+            data = handle.read(MAX_PDF_BYTES + 1)
+    except PDFError:
+        raise
     except OSError:
         raise PDFError("File PDF-nya tidak bisa dibuka dari server. Coba unggah ulang.")
+    if len(data) > MAX_PDF_BYTES:
+        raise PDFError(
+            f"PDF-nya terlalu besar. Batasnya {MAX_PDF_BYTES // (1024 * 1024)} MB."
+        )
+    return data
 
 
 def _extract_pages(source: bytes | str | Path) -> list[Page]:
@@ -513,39 +529,77 @@ def _resolve_upload_path(raw: str, extra_roots: list[Path] | None = None) -> Pat
     return real
 
 
-async def _require_file_owner(item: dict, user: dict | None) -> None:
-    """Refuse an attachment whose server-side record belongs to someone else.
+async def _require_file_owner(item: dict, user: dict | None, opened: Path) -> None:
+    """Bind the attachment to a server-side record the caller may read.
 
-    Containment stops a request from naming an arbitrary path; this stops a
-    second account on the same instance from reading the first account's
-    upload by pointing at it inside the uploads root. Only enforceable when the
-    item carries the file id the server issued and a caller identity exists.
+    The item is request data: both its id and its path are chosen by the
+    caller, so checking either alone proves nothing. The check is only
+    satisfied when the record the id names exists, is readable by this user,
+    and *its* stored path is the file we are about to parse. Without that
+    binding a caller could pair their own file id with someone else's path.
     """
     if not user:
         return
     inner = item.get("file") or {}
     file_id = inner.get("id") or item.get("id")
     if not file_id:
-        return
+        raise PDFError(
+            "PDF itu tidak punya id berkas yang bisa diverifikasi. "
+            "Unggah ulang lewat tombol lampiran di chat."
+        )
     try:
         import inspect
 
         from open_webui.models.files import Files
 
-        # This model method is a coroutine in the pinned release and a plain
-        # call in older ones; support both instead of guessing.
         pending = Files.get_file_by_id(file_id)
         record = await pending if inspect.isawaitable(pending) else pending
-    except BaseException:
-        # Model unavailable (older pin, import problem): containment still
-        # holds, and this check is an addition, not the only barrier.
-        return
+    except PDFError:
+        raise
+    except Exception:
+        # Fails shut: containment alone does not separate two accounts, and a
+        # silent pass here would remove the control exactly when it is needed.
+        _trace({"event": "owner_check_error", "file_id": file_id})
+        raise PDFError(
+            "Berkas ini tidak bisa diverifikasi kepemilikannya sekarang. "
+            "Coba kirim ulang pesannya sebentar lagi."
+        )
+
     if record is None:
-        return
+        raise PDFError(
+            "Berkas itu tidak ada di server ini. Unggah ulang PDF-nya, lalu kirim pesan lagi."
+        )
+
     user_id = user.get("id")
-    if record.user_id == user_id or user.get("role") == "admin":
-        return
-    raise PDFError("PDF itu bukan milik akun ini. Unggah ulang dari akun kamu sendiri.")
+    is_admin = user.get("role") == "admin"
+    record_path = getattr(record, "path", None)
+    if not (is_admin or getattr(record, "user_id", None) == user_id):
+        raise PDFError("PDF itu bukan milik akun ini. Unggah ulang dari akun kamu sendiri.")
+
+    if record_path:
+        try:
+            same = Path(os.path.realpath(record_path)) == opened
+        except OSError:
+            same = False
+        if not same:
+            raise PDFError(
+                "Berkas yang diminta tidak cocok dengan berkas yang tercatat. "
+                "Unggah ulang PDF-nya."
+            )
+
+
+_URL_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{1,20})://")
+_REF_DEF_RE = re.compile(r"^(\s{0,3}\[[^\]\n]{1,80}\]:)", re.M)
+
+
+def _defuse_urls(text: str) -> str:
+    """Break link destinations without making them unreadable.
+
+    "https://x" becomes "https&#58;//x": the reader still sees the URL, but no
+    renderer autolinks it and no Markdown destination parses.
+    """
+    text = _URL_SCHEME_RE.sub(lambda m: f"{m.group(1)}&#58;//", text)
+    return _REF_DEF_RE.sub(lambda m: "\\" + m.group(1), text)
 
 
 def _safe_inline(value: str, limit: int = 4000) -> str:
@@ -558,6 +612,7 @@ def _safe_inline(value: str, limit: int = 4000) -> str:
     text = str(value or "")
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = _defuse_urls(text)
     for ch in ("\\", "`", "*", "_", "[", "]", "(", ")", "#", "!", "|", "~"):
         text = text.replace(ch, "\\" + ch)
     text = re.sub(r"\s+", " ", text).strip()
@@ -579,6 +634,7 @@ def _safe_block(value: str, limit: int = 12000) -> str:
     text = str(value or "")
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = _defuse_urls(text)
     # Split the two-token sequences Markdown needs, without touching the words.
     text = text.replace("![", "! [").replace("](", "] (")
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
@@ -828,7 +884,7 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _sha256_file(path: Path) -> str:
+def _sha256_file(path: Path) -> str:  # kept for callers that hold a path
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
@@ -1015,7 +1071,7 @@ class Pipe:
             str(raw_path),
             [Path(self.valves.UPLOAD_ROOT)] if self.valves.UPLOAD_ROOT else None,
         )
-        await _require_file_owner(item, user)
+        await _require_file_owner(item, user, path)
         data = _read_pdf_bytes(path)
         pages = _usable_pages(_extract_pages(data))
         if not _body_pages(pages):

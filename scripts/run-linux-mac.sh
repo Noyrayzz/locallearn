@@ -37,7 +37,7 @@ export ENABLE_SIGNUP=false
 # Session-signing key: generated once per installation, never a repository
 # constant (a published key decrypts stored MFA/OAuth/valve secrets).
 SECRET_FILE="$LL_HOME/secret.key"
-if [ ! -s "$SECRET_FILE" ]; then
+if [ ! -s "$SECRET_FILE" ] || [ "$(wc -c < "$SECRET_FILE")" -lt 64 ]; then
   mkdir -p "$LL_HOME"
   (umask 077; python3 -c 'import secrets;print(secrets.token_hex(32))' > "$SECRET_FILE")
 fi
