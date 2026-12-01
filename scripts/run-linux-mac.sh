@@ -30,8 +30,9 @@ echo "Membuka Open WebUI di http://localhost:$PORT (Ctrl+C untuk berhenti)."
 
 export DATA_DIR="$DATA"
 export BYPASS_EMBEDDING_AND_RETRIEVAL=true
-# Satu pengguna: signup terbuka = siapa pun yang bisa menjangkau port ini
-# bisa membuat akun. Nyalakan hanya kalau memang mau multi-user.
+# Tanpa login: satu pengguna lokal, UI langsung masuk. API tetap butuh token,
+# tapi signin menerima apa saja, jadi tidak ada sandi yang disimpan atau diketik.
+export WEBUI_AUTH=false
 export ENABLE_SIGNUP=false
 
 # Session-signing key: generated once per installation, never a repository
@@ -48,4 +49,4 @@ if [ -z "$WEBUI_SECRET_KEY" ]; then
 fi
 export WEBUI_SECRET_KEY
 
-exec "$VENV/bin/open-webui" serve --port "$PORT"
+exec "$VENV/bin/open-webui" serve --host 127.0.0.1 --port "$PORT"

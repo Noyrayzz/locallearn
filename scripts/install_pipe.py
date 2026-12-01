@@ -44,6 +44,19 @@ def _native_path(value) -> pathlib.Path:
 CRED_FILE = _native_path(os.environ.get("LOCALLEARN_HOME") or pathlib.Path.home() / ".locallearn") / "admin-password.txt"
 
 
+def _auth_disabled(base: str) -> bool:
+    """True when the server runs in single-user mode (WEBUI_AUTH=false).
+
+    The UI then opens straight into the chat. The API still wants a token, but
+    sign-in accepts any credentials, so there is nothing for the user to type.
+    """
+    try:
+        features = requests.get(f"{base}/api/config", timeout=30).json().get("features") or {}
+        return features.get("auth") is False
+    except Exception:
+        return False
+
+
 def _operator_password(explicit: str | None) -> tuple[str, bool]:
     """Pick an admin password and say whether we generated it.
 
@@ -92,6 +105,13 @@ def get_token(base: str, email: str, password: str, allow_signup: bool) -> str:
                       json={"email": email, "password": password}, timeout=60)
     if r.status_code == 200:
         return r.json()["token"]
+    if password == "":
+        # Single-user mode: the server answers any credentials with its default
+        # account, including an empty password for a placeholder address.
+        r = requests.post(f"{base}/api/v1/auths/signin",
+                          json={"email": "user@localhost", "password": ""}, timeout=60)
+        if r.status_code == 200:
+            return r.json()["token"]
 
     if allow_signup:
         r = requests.post(f"{base}/api/v1/auths/signup",
@@ -170,18 +190,22 @@ def main() -> int:
     args = ap.parse_args()
 
     base = args.base or f"http://localhost:{args.port}"
-    password, generated = _operator_password(args.password)
     wait_for_server(base)
+    no_login = _auth_disabled(base)
+    password, generated = ("", False) if no_login else _operator_password(args.password)
     token = get_token(base, args.email, password, allow_signup=not args.no_signup)
     state = install(base, token, pathlib.Path(args.source))
     modes = verify(base, token)
     print(f"Pipe '{PIPE_ID}' aktif. Mode: {', '.join(modes)}")
-    print(f"Akun admin: {args.email}")
-    if generated:
-        print(f"Sandi dibuat otomatis dan disimpan di: {CRED_FILE}")
-        print("Baca file itu untuk masuk pertama kali, lalu ganti sandinya di Settings > Account.")
+    if no_login:
+        print("Mode tanpa login: buka http://localhost:%d dan UI langsung masuk." % args.port)
     else:
-        print("Sandi: yang kamu berikan lewat --password / LOCALLEARN_ADMIN_PASSWORD / file sandi.")
+        print(f"Akun admin: {args.email}")
+        if generated:
+            print(f"Sandi dibuat otomatis dan disimpan di: {CRED_FILE}")
+            print("Baca file itu untuk masuk pertama kali, lalu ganti sandinya di Settings > Account.")
+        else:
+            print("Sandi: dari --password / LOCALLEARN_ADMIN_PASSWORD / file sandi.")
     print("Buka http://localhost:%d, unggah PDF, lalu pilih mode di pemilih model." % args.port)
     return 0
 

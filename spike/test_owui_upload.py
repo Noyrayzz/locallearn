@@ -84,14 +84,9 @@ class Pipe:
 
 
 def token() -> str:
-    """Sign in with the operator's credentials; this probe never signs up."""
-    email = os.environ.get("LOCALLEARN_EMAIL")
-    password = os.environ.get("LOCALLEARN_PASSWORD")
-    if not email or not password:
-        raise SystemExit(
-            "Setel LOCALLEARN_EMAIL dan LOCALLEARN_PASSWORD ke akun yang sudah ada. "
-            "Skrip probe tidak lagi membuat akun sendiri."
-        )
+    """Sign in; in single-user mode any credentials are accepted."""
+    email = os.environ.get("LOCALLEARN_EMAIL") or "user@localhost"
+    password = os.environ.get("LOCALLEARN_PASSWORD") or ""
     r = requests.post(f"{BASE}/api/v1/auths/signin",
                       json={"email": email, "password": password}, timeout=60)
     r.raise_for_status()

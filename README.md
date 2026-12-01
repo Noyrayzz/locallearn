@@ -53,15 +53,23 @@ scripts\run-windows.bat
 bash scripts/run-linux-mac.sh
 ```
 
-Buka <http://localhost:8080>. Akun admin pertama: `admin@locallearn.local`.
-Sandinya **dibuat acak** saat instalasi dan disimpan di
-`~/.locallearn/admin-password.txt` — baca file itu untuk masuk pertama kali,
-lalu ganti di Settings > Account. Tidak ada sandi default yang tertulis di repo.
+Buka <http://localhost:8080>. **Tidak ada login dan tidak ada sandi** — server
+jalan dengan `WEBUI_AUTH=false`, jadi UI langsung masuk ke chat sebagai satu
+pengguna lokal (`User`).
 
-Skrip `run` menjalankan server dengan **`ENABLE_SIGNUP=false`**: LocalLearn
-memang untuk satu pengguna, dan pendaftaran terbuka berarti siapa pun yang bisa
-menjangkau port 8080 boleh membuat akun lalu membaca PDF yang kamu unggah.
-Nyatakan `ENABLE_SIGNUP=true` sendiri hanya kalau kamu memang mau multi-user.
+Skrip `run` juga menyetel `ENABLE_SIGNUP=false` dan mengikat server ke
+`127.0.0.1`, supaya hanya mesin ini yang bisa membukanya. LocalLearn memang
+untuk satu pengguna: tanpa login, siapa pun yang bisa menjangkau port 8080
+memegang kendali penuh.
+
+Dua hal yang perlu kamu tahu soal mode ini:
+
+- Open WebUI menolak `WEBUI_AUTH=false` kalau database-nya **sudah punya user**.
+  Instalasi baru langsung jalan begini; kalau kamu punya instalasi lama yang
+  memakai sandi, hapus folder data (`~/.locallearn/…`, `DATA_DIR`) untuk pindah
+  ke mode tanpa login — chat lama ikut terhapus.
+- Kalau kamu ingin login kembali, jalankan dengan `WEBUI_AUTH=true` lalu buat
+  akun pertama; Pipe yang sudah terpasang tetap dipakai.
 
 ---
 
@@ -121,13 +129,12 @@ kutipannya, lalu nilai sendiri. Model tidak pernah menilai jawabanmu.
 
 ## Testing
 
-`spike/run_all.py` adalah gerbang rilis. Tes yang lewat HTTP butuh akun yang
-**sudah ada** — skripnya tidak pernah mendaftarkan akun dan tidak menyimpan
-kredensial di repo:
+`spike/run_all.py` adalah gerbang rilis. Skripnya tidak pernah mendaftarkan akun
+dan tidak menyimpan kredensial di repo: di mode tanpa login ia memakai akun
+default server, dan kalau kamu menjalankan `WEBUI_AUTH=true` setel
+`LOCALLEARN_EMAIL`/`LOCALLEARN_PASSWORD` ke akun yang sudah ada.
 
 ```bash
-export LOCALLEARN_EMAIL='admin@locallearn.local'
-export LOCALLEARN_PASSWORD="$(cat ~/.locallearn/admin-password.txt)"
 python spike/run_all.py
 ```
 

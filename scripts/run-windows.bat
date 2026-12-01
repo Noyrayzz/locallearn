@@ -32,8 +32,10 @@ REM directory or the server dies on startup. See README > Troubleshooting.
 set "TMPDIR=%TEMP%"
 set "DATA_DIR=%DATA%"
 set "BYPASS_EMBEDDING_AND_RETRIEVAL=true"
-REM Satu pengguna: pendaftaran terbuka berarti siapa pun yang bisa menjangkau
-REM port ini boleh membuat akun. Nyalakan hanya kalau memang mau multi-user.
+REM Tanpa login: Open WebUI menganggap satu pengguna lokal dan langsung masuk.
+REM API tetap butuh token, tapi signin menerima apa saja — jadi tidak ada sandi
+REM yang harus diketik atau disimpan.
+set "WEBUI_AUTH=false"
 set "ENABLE_SIGNUP=false"
 
 REM Session-signing key: generated once per installation and reused, never a
@@ -58,5 +60,5 @@ if not defined WEBUI_SECRET_KEY (
 )
 
 start "" "http://localhost:%PORT%"
-"%VENV%\Scripts\open-webui.exe" serve --port %PORT%
+"%VENV%\Scripts\open-webui.exe" serve --host 127.0.0.1 --port %PORT%
 endlocal

@@ -22,19 +22,22 @@ SRC = pathlib.Path(__file__).resolve().parent.parent / "functions" / "pdf_study_
 
 
 def _operator_creds() -> dict:
-    """Credentials come from the operator's environment, never from the repo.
-
-    A fixed credential committed to source becomes a published admin password
-    the moment a test harness signs up against a real data directory.
-    """
     email = os.environ.get("LOCALLEARN_EMAIL")
     password = os.environ.get("LOCALLEARN_PASSWORD")
-    if not email or not password:
-        raise SystemExit(
-            "Setel LOCALLEARN_EMAIL dan LOCALLEARN_PASSWORD ke akun yang sudah ada. "
-            "Skrip uji tidak lagi membuat akun sendiri."
-        )
-    return {"email": email, "password": password}
+    if email and password:
+        return {"email": email, "password": password}
+    # Single-user mode (WEBUI_AUTH=false): the server answers any credentials
+    # with its default account, so there is nothing for the operator to set.
+    try:
+        features = requests.get(f"{BASE}/api/config", timeout=30).json().get("features") or {}
+        if features.get("auth") is False:
+            return {"email": "user@localhost", "password": ""}
+    except Exception:
+        pass
+    raise SystemExit(
+        "Setel LOCALLEARN_EMAIL dan LOCALLEARN_PASSWORD ke akun yang sudah ada, "
+        "atau jalankan server dengan WEBUI_AUTH=false."
+    )
 
 
 def token() -> str:
