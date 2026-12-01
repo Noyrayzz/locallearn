@@ -55,9 +55,13 @@ bash scripts/run-linux-mac.sh
 
 Buka <http://localhost:8080>. Akun admin pertama: `admin@locallearn.local`.
 Sandinya **dibuat acak** saat instalasi dan disimpan di
-`~/.locallearn/admin-password.txt` (mode 0600) — baca file itu untuk masuk
-pertama kali, lalu ganti di Settings > Account. Tidak ada sandi default yang
-tertulis di repo.
+`~/.locallearn/admin-password.txt` — baca file itu untuk masuk pertama kali,
+lalu ganti di Settings > Account. Tidak ada sandi default yang tertulis di repo.
+
+Skrip `run` menjalankan server dengan **`ENABLE_SIGNUP=false`**: LocalLearn
+memang untuk satu pengguna, dan pendaftaran terbuka berarti siapa pun yang bisa
+menjangkau port 8080 boleh membuat akun lalu membaca PDF yang kamu unggah.
+Nyatakan `ENABLE_SIGNUP=true` sendiri hanya kalau kamu memang mau multi-user.
 
 ---
 
