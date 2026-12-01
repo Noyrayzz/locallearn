@@ -162,7 +162,9 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--email", default=DEFAULT_EMAIL)
     ap.add_argument("--password", default=None,
-                    help="kosong = LOCALLEARN_ADMIN_PASSWORD, atau dibuat otomatis")
+                    help=("kosong = LOCALLEARN_ADMIN_PASSWORD, atau dibuat otomatis. "
+                          "Nilai yang diberikan di sini terlihat di daftar proses; "
+                          "pakai variabel lingkungan kalau mesin dipakai bersama"))
     ap.add_argument("--no-signup", action="store_true", help="jangan buat akun baru")
     ap.add_argument("--source", default=str(SOURCE))
     args = ap.parse_args()
