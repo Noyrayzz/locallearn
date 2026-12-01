@@ -109,7 +109,12 @@ say "    Open WebUI akan dijalankan sebentar di latar belakang untuk memasang Pi
   export DATA_DIR="$DATA"
   export BYPASS_EMBEDDING_AND_RETRIEVAL=true
   export ENABLE_SIGNUP=true
-  export WEBUI_SECRET_KEY=locallearn
+  mkdir -p "$LL_HOME"
+  SECRET_FILE="$LL_HOME/secret.key"
+  if [ ! -s "$SECRET_FILE" ]; then
+    (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(32))' > "$SECRET_FILE")
+  fi
+  export WEBUI_SECRET_KEY="$(cat "$SECRET_FILE")"
   "$VENV/bin/open-webui" serve --port "$PORT"
 ) >"$LL_HOME/open-webui-install.log" 2>&1 &
 OWUI_PID=$!

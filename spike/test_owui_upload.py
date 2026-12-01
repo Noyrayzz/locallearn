@@ -14,6 +14,7 @@ Run:  .venv/Scripts/python.exe spike/test_owui_upload.py
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 import time
@@ -83,15 +84,16 @@ class Pipe:
 
 
 def token() -> str:
-    """Sign up (first user becomes admin), then sign in."""
-    creds = {"name": "LocalLearn", "email": "spike@locallearn.test", "password": "spikepass123"}
-    r = requests.post(f"{BASE}/api/v1/auths/signup", json=creds, timeout=60)
-    if r.status_code != 200:
-        r = requests.post(
-            f"{BASE}/api/v1/auths/signin",
-            json={"email": creds["email"], "password": creds["password"]},
-            timeout=60,
+    """Sign in with the operator's credentials; this probe never signs up."""
+    email = os.environ.get("LOCALLEARN_EMAIL")
+    password = os.environ.get("LOCALLEARN_PASSWORD")
+    if not email or not password:
+        raise SystemExit(
+            "Setel LOCALLEARN_EMAIL dan LOCALLEARN_PASSWORD ke akun yang sudah ada. "
+            "Skrip probe tidak lagi membuat akun sendiri."
         )
+    r = requests.post(f"{BASE}/api/v1/auths/signin",
+                      json={"email": email, "password": password}, timeout=60)
     r.raise_for_status()
     return r.json()["token"]
 

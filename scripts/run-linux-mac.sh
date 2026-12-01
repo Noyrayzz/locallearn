@@ -31,6 +31,14 @@ echo "Membuka Open WebUI di http://localhost:$PORT (Ctrl+C untuk berhenti)."
 export DATA_DIR="$DATA"
 export BYPASS_EMBEDDING_AND_RETRIEVAL=true
 export ENABLE_SIGNUP=true
-export WEBUI_SECRET_KEY=locallearn
+
+# Session-signing key: generated once per installation, never a repository
+# constant (a published key decrypts stored MFA/OAuth/valve secrets).
+SECRET_FILE="$LL_HOME/secret.key"
+if [ ! -s "$SECRET_FILE" ]; then
+  mkdir -p "$LL_HOME"
+  (umask 077; python3 -c 'import secrets;print(secrets.token_hex(32))' > "$SECRET_FILE")
+fi
+export WEBUI_SECRET_KEY="$(cat "$SECRET_FILE")"
 
 exec "$VENV/bin/open-webui" serve --port "$PORT"

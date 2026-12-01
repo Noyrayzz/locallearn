@@ -9,6 +9,7 @@ Run:  .venv/Scripts/python.exe spike/run_all.py
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -16,12 +17,21 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 PY = pathlib.Path(__file__).resolve().parent.parent / ".venv" / "Scripts" / "python.exe"
 
+# Subprocesses inherit this process's environment, so seed the same values the
+# launcher would: the server-side tests need the vault key and data directory.
+_LL_HOME = pathlib.Path(os.environ.get("LOCALLEARN_HOME") or pathlib.Path.home() / ".locallearn")
+if not os.environ.get("WEBUI_SECRET_KEY"):
+    _secret = _LL_HOME / "secret.key"
+    if _secret.exists():
+        os.environ["WEBUI_SECRET_KEY"] = _secret.read_text(encoding="utf-8").strip()
+
 STEPS = [
     ("fixtures", ["spike/make_fixtures.py"]),
     ("install pipe", ["spike/install_pipe.py"]),
     ("benchmark", ["spike/benchmark_pdf.py"]),
     ("smoke test", ["spike/smoke_test.py"]),
     ("edge cases", ["spike/test_edge_cases.py"]),
+    ("security regressions", ["spike/test_security.py"]),
 ]
 
 

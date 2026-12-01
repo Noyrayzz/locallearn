@@ -33,7 +33,14 @@ set "TMPDIR=%TEMP%"
 set "DATA_DIR=%DATA%"
 set "BYPASS_EMBEDDING_AND_RETRIEVAL=true"
 set "ENABLE_SIGNUP=true"
-set "WEBUI_SECRET_KEY=locallearn"
+
+REM Session-signing key: generated once per installation and reused, never a
+REM value published in the repository (a fixed key lets anyone who reads the
+REM repo decrypt stored secrets such as MFA/OAuth/valve values).
+if not exist "%LL_HOME%\secret.key" (
+  powershell -NoProfile -Command "[Convert]::ToHexString((1..32 | ForEach-Object { Get-Random -Maximum 256 })).ToLower()" > "%LL_HOME%\secret.key"
+)
+set /p WEBUI_SECRET_KEY=<"%LL_HOME%\secret.key"
 
 start "" "http://localhost:%PORT%"
 "%VENV%\Scripts\open-webui.exe" serve --port %PORT%

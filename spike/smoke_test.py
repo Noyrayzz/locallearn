@@ -10,6 +10,7 @@ Run:  .venv/Scripts/python.exe spike/smoke_test.py
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import sys
 import time
@@ -20,7 +21,6 @@ BASE = "http://localhost:8080"
 PIPE_ID = "pdf_study_pipe"
 HERE = pathlib.Path(__file__).resolve().parent
 PDF = HERE / "fixtures" / "materi.pdf"
-CREDS = {"name": "LocalLearn", "email": "spike@locallearn.test", "password": "spikepass123"}
 
 results: list[tuple[str, bool, str]] = []
 
@@ -30,9 +30,24 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
 
 
+def _operator_creds() -> dict:
+    """Credentials come from the operator's environment, never from the repo.
+
+    A fixed credential committed to source becomes a published admin password
+    the moment a test harness signs up against a real data directory.
+    """
+    email = os.environ.get("LOCALLEARN_EMAIL")
+    password = os.environ.get("LOCALLEARN_PASSWORD")
+    if not email or not password:
+        raise SystemExit(
+            "Setel LOCALLEARN_EMAIL dan LOCALLEARN_PASSWORD ke akun yang sudah ada. "
+            "Skrip uji tidak lagi membuat akun sendiri."
+        )
+    return {"email": email, "password": password}
+
+
 def token() -> str:
-    r = requests.post(f"{BASE}/api/v1/auths/signin",
-                      json={"email": CREDS["email"], "password": CREDS["password"]}, timeout=60)
+    r = requests.post(f"{BASE}/api/v1/auths/signin", json=_operator_creds(), timeout=60)
     r.raise_for_status()
     return r.json()["token"]
 

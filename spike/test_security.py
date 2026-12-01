@@ -1,0 +1,178 @@
+"""Security regressions for the controls added after the first audit run.
+
+Each check fails if the corresponding control is removed, so the fix cannot
+quietly disappear in a later refactor:
+
+1. an upload path outside the uploads root is refused (arbitrary .pdf read);
+2. a symlink named *.pdf pointing outside the root is refused;
+3. a real upload inside the root is still accepted;
+4. model text headed for chat markdown is escaped, and markup-laden questions
+   are rejected before they are shown;
+5. a summary range above the per-request chunk budget is refused without
+   calling the model.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest.mock
+
+import pymupdf
+
+HERE = pathlib.Path(__file__).resolve().parent
+PIPE_PATH = HERE.parent / "functions" / "pdf_study_pipe.py"
+
+results: list[tuple[bool, str, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((ok, name, detail))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+
+
+def load_pipe():
+    spec = importlib.util.spec_from_file_location("pdf_study_pipe", PIPE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    # dataclasses look their module up in sys.modules, so register it first.
+    sys.modules["pdf_study_pipe"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def make_pdf(path: pathlib.Path, pages: int) -> None:
+    doc = pymupdf.open()
+    for i in range(pages):
+        page = doc.new_page()
+        body = " ".join(
+            f"Kalimat {i + 1} butir {n}: fotosintesis memakai klorofil untuk menyerap cahaya."
+            for n in range(1, 25)
+        )
+        page.insert_textbox(
+            pymupdf.Rect(40, 40, 555, 800), f"Bab {i + 1}\n\n{body}", fontsize=9
+        )
+    doc.save(path)
+    doc.close()
+
+
+def main() -> int:
+    pipe = load_pipe()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp) / "uploads"
+        outside = pathlib.Path(tmp) / "private"
+        root.mkdir()
+        outside.mkdir()
+
+        victim = outside / "victim.pdf"
+        make_pdf(victim, 1)
+
+        inside = root / "real.pdf"
+        make_pdf(inside, 2)
+
+        # 1. path outside the uploads root
+        try:
+            pipe._resolve_upload_path(str(victim), [root])
+            check("path outside the uploads root is refused", False, "accepted")
+        except pipe.PDFError as exc:
+            check("path outside the uploads root is refused", True, str(exc)[:48])
+
+        # 2. traversal through .. segments
+        try:
+            pipe._resolve_upload_path(str(root / ".." / "private" / "victim.pdf"), [root])
+            check(".. traversal out of the root is refused", False, "accepted")
+        except pipe.PDFError:
+            check(".. traversal out of the root is refused", True)
+
+        # 3. symlink named *.pdf pointing at the victim
+        link = root / "innocent.pdf"
+        try:
+            link.symlink_to(victim)
+        except (OSError, NotImplementedError):
+            # Windows without developer mode cannot create links; drive the
+            # resolver's canonicalisation path directly instead of skipping.
+            real_realpath = os.path.realpath
+            with unittest.mock.patch.object(
+                pipe.os.path,
+                "realpath",
+                side_effect=lambda arg: str(victim) if str(arg) == str(link) else real_realpath(arg),
+            ):
+                try:
+                    pipe._resolve_upload_path(str(link), [root])
+                    check("symlink named *.pdf is refused", False, "accepted")
+                except pipe.PDFError:
+                    check("symlink named *.pdf is refused", True, "simulated: resolves outside root")
+        else:
+            try:
+                pipe._resolve_upload_path(str(link), [root])
+                check("symlink named *.pdf is refused", False, "accepted")
+            except pipe.PDFError:
+                check("symlink named *.pdf is refused", True)
+
+        # 4. the legitimate case still works
+        try:
+            resolved = pipe._resolve_upload_path(str(inside), [root])
+            check("real upload inside the root is accepted", resolved == inside.resolve(),
+                  str(resolved.name))
+        except pipe.PDFError as exc:
+            check("real upload inside the root is accepted", False, str(exc)[:60])
+
+        # 5. chat markdown cannot be driven by model text
+        hostile = '![x](http://attacker.invalid/p.png) <img src="http://a.invalid"> [y](http://a)'
+        escaped = pipe._safe_text(hostile)
+        check("markup in model text is escaped",
+              "![x](" not in escaped and "<img" not in escaped and "](" not in escaped,
+              escaped[:52])
+
+        poisoned = {
+            "question": "Apa gambar ini ![x](http://attacker.invalid/p.png)?",
+            "options": ["satu", "dua", "tiga", "empat"],
+            "answer_index": 0,
+            "explanation": "Karena itu",
+            "source_quote": "fotosintesis memakai klorofil untuk menyerap cahaya",
+        }
+        chunk_text = "Kalimat 1 butir 1: fotosintesis memakai klorofil untuk menyerap cahaya."
+        page = pipe.Page(number=0, label="hlm 1", text=chunk_text)
+        chunk = pipe.Chunk(pages=[page])
+        _q, problems = pipe.validate_question(json.dumps(poisoned), chunk)
+        check("question carrying an image is rejected", "markup_in_question" in problems,
+              ",".join(problems[:3]))
+
+        # 6. summary chunk budget is enforced before any model call
+        big = pathlib.Path(tmp) / "big.pdf"
+        make_pdf(big, 40)
+        os.environ.setdefault("LOCALLEARN_UPLOAD_ROOT", str(tmp))
+        engine = pipe.Pipe()
+        try:
+            _path, pages, _digest = engine._open_pdf([{
+                "type": "file",
+                "file": {"filename": big.name, "path": str(big)},
+            }])
+        except pipe.PDFError as exc:
+            check("summary budget test reaches the pipe", False, str(exc)[:60])
+        else:
+            selected = [p for p in pages if p.kind == "body"]
+            chunks = pipe._summary_chunks(selected)
+            check("chunk count exceeds the budget for 40 pages",
+                  len(chunks) > pipe.MAX_SUMMARY_CHUNKS, f"{len(chunks)} chunks")
+            # The budget check must fire before the model is ever reached, so
+            # an inert client is enough here.
+            reply = asyncio.run(
+                engine._mode_summary("ringkas hlm 1-40", pages, "digest", "chat-x", object())
+            )
+            check("over-budget range is refused with a message",
+                  "batas" in reply and "langkah" in reply, reply[:64])
+
+    passed = sum(1 for ok, _, _ in results if ok)
+    total = len(results)
+    print(f"\n{passed}/{total} security checks passed")
+    return 0 if passed == total else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

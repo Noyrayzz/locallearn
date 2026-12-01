@@ -53,8 +53,11 @@ scripts\run-windows.bat
 bash scripts/run-linux-mac.sh
 ```
 
-Buka <http://localhost:8080>. Akun admin pertama: `admin@locallearn.local` /
-`locallearn` — **ganti sandinya** di Settings > Account.
+Buka <http://localhost:8080>. Akun admin pertama: `admin@locallearn.local`.
+Sandinya **dibuat acak** saat instalasi dan disimpan di
+`~/.locallearn/admin-password.txt` (mode 0600) — baca file itu untuk masuk
+pertama kali, lalu ganti di Settings > Account. Tidak ada sandi default yang
+tertulis di repo.
 
 ---
 
@@ -106,6 +109,27 @@ kutipannya, lalu nilai sendiri. Model tidak pernah menilai jawabanmu.
   tidak hilang. Embedding dinonaktifkan.
 - **Satu pengguna.** Tidak ada riwayat antar-sesi, multi-user, atau cloud.
 - **Tanpa GPU.** Model digerakkan di CPU.
+- **Hanya PDF di folder unggahan.** Pipe menolak path di luar `DATA_DIR/uploads`
+  (atau `UPLOAD_DIR`/valve `UPLOAD_ROOT`), supaya permintaan tidak bisa menyuruh
+  server membaca dokumen lain di laptop.
+
+---
+
+## Testing
+
+`spike/run_all.py` adalah gerbang rilis. Tes yang lewat HTTP butuh akun yang
+**sudah ada** — skripnya tidak pernah mendaftarkan akun dan tidak menyimpan
+kredensial di repo:
+
+```bash
+export LOCALLEARN_EMAIL='admin@locallearn.local'
+export LOCALLEARN_PASSWORD="$(cat ~/.locallearn/admin-password.txt)"
+python spike/run_all.py
+```
+
+Isi suite: `benchmark_pdf.py` (kualitas soal), `smoke_test.py` (end-to-end lewat
+API), `test_edge_cases.py` (scan, label romawi, recall), `test_security.py`
+(kontainmen path unggahan, escaping markdown, batas jumlah chunk ringkasan).
 
 ---
 
@@ -142,6 +166,12 @@ Tidak ada layer teks. Jalankan OCR dulu (mis. `ocrmypdf`), lalu unggah hasilnya.
 
 **Model tidak muncul di pemilih.**
 Cek Admin Panel > Functions: Pipe harus **Active**. Lalu refresh halaman.
+
+**"File PDF harus berasal dari berkas yang kamu unggah ke sini."**
+Pipe hanya mau membuka PDF di dalam direktori unggahan server. Kalau kamu
+menjalankan Open WebUI dengan `DATA_DIR`/`UPLOAD_DIR` non-standar, setel juga
+salah satu variabel itu untuk proses server (atau valve `LOCALLEARN_UPLOAD_ROOT`),
+lalu kirim ulang pesannya.
 
 ---
 

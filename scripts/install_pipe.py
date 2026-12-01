@@ -13,20 +13,61 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
+import re
+import secrets
 import sys
 import time
 
 import requests
 
 DEFAULT_EMAIL = "admin@locallearn.local"
-DEFAULT_PASSWORD = "locallearn"
 PIPE_ID = "pdf_study_pipe"
 PIPE_NAME = "LocalLearn"
 EXPECTED_MODES = {"ringkasan", "kuis"}
 
 HERE = pathlib.Path(__file__).resolve().parent
 SOURCE = HERE.parent / "functions" / "pdf_study_pipe.py"
+def _native_path(value) -> pathlib.Path:
+    """Turn an MSYS-style path (/c/Users/...) into a Windows one.
+
+    Git-bash hands `/c/...` to native Python, which reads it as a path on the
+    current drive, so the credential file lands somewhere unexpected.
+    """
+    text = str(value)
+    if os.name == "nt" and re.match(r"^/[A-Za-z]/", text):
+        text = text[1].upper() + ":" + text[2:]
+    return pathlib.Path(text).expanduser()
+
+
+CRED_FILE = _native_path(os.environ.get("LOCALLEARN_HOME") or pathlib.Path.home() / ".locallearn") / "admin-password.txt"
+
+
+def _operator_password(explicit: str | None) -> tuple[str, bool]:
+    """Pick an admin password and say whether we generated it.
+
+    Order: --password, LOCALLEARN_ADMIN_PASSWORD, then a freshly generated
+    secret stored next to the installation. Never a value published in the
+    repository: a fixed default turns the first account into a public login.
+    """
+    if explicit:
+        return explicit, False
+    from_env = os.environ.get("LOCALLEARN_ADMIN_PASSWORD")
+    if from_env:
+        return from_env, False
+    if CRED_FILE.exists():
+        stored = CRED_FILE.read_text(encoding="utf-8").strip()
+        if stored:
+            return stored, False
+    generated = secrets.token_urlsafe(18)
+    CRED_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CRED_FILE.write_text(generated + "\n", encoding="utf-8")
+    try:
+        os.chmod(CRED_FILE, 0o600)
+    except OSError:
+        pass
+    return generated, True
 
 
 def wait_for_server(base: str, timeout: float = 180.0) -> None:
@@ -42,21 +83,29 @@ def wait_for_server(base: str, timeout: float = 180.0) -> None:
 
 
 def get_token(base: str, email: str, password: str, allow_signup: bool) -> str:
-    creds = {"name": "LocalLearn", "email": email, "password": password}
-    if allow_signup:
-        r = requests.post(f"{base}/api/v1/auths/signup", json=creds, timeout=60)
-        if r.status_code == 200:
-            return r.json()["token"]
+    """Sign in if the account exists; create it only when it does not.
+
+    Sign-in first matters: creating accounts as a side effect of every run is
+    what let a fixed test credential become an administrator.
+    """
     r = requests.post(f"{base}/api/v1/auths/signin",
                       json={"email": email, "password": password}, timeout=60)
-    if r.status_code != 200:
-        raise SystemExit(
-            f"Tidak bisa masuk sebagai {email}. "
-            "Kalau akun sudah ada dengan sandi lain, lewati langkah ini: buka "
-            "http://localhost:8080, daftar sebagai admin, lalu impor "
-            f"functions/{PIPE_ID}.py lewat Admin Panel > Functions."
-        )
-    return r.json()["token"]
+    if r.status_code == 200:
+        return r.json()["token"]
+
+    if allow_signup:
+        r = requests.post(f"{base}/api/v1/auths/signup",
+                          json={"name": "LocalLearn", "email": email, "password": password},
+                          timeout=60)
+        if r.status_code == 200:
+            return r.json()["token"]
+
+    raise SystemExit(
+        f"Tidak bisa masuk sebagai {email}. "
+        "Kalau akun sudah ada dengan sandi lain, lewati langkah ini: buka "
+        "http://localhost:8080, masuk sebagai admin, lalu impor "
+        f"functions/{PIPE_ID}.py lewat Admin Panel > Functions."
+    )
 
 
 def install(base: str, token: str, source: pathlib.Path) -> dict:
@@ -112,18 +161,25 @@ def main() -> int:
     ap.add_argument("--base", default=None, help="default: http://localhost:<port>")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--email", default=DEFAULT_EMAIL)
-    ap.add_argument("--password", default=DEFAULT_PASSWORD)
+    ap.add_argument("--password", default=None,
+                    help="kosong = LOCALLEARN_ADMIN_PASSWORD, atau dibuat otomatis")
     ap.add_argument("--no-signup", action="store_true", help="jangan buat akun baru")
     ap.add_argument("--source", default=str(SOURCE))
     args = ap.parse_args()
 
     base = args.base or f"http://localhost:{args.port}"
+    password, generated = _operator_password(args.password)
     wait_for_server(base)
-    token = get_token(base, args.email, args.password, allow_signup=not args.no_signup)
+    token = get_token(base, args.email, password, allow_signup=not args.no_signup)
     state = install(base, token, pathlib.Path(args.source))
     modes = verify(base, token)
     print(f"Pipe '{PIPE_ID}' aktif. Mode: {', '.join(modes)}")
-    print(f"Akun admin: {args.email} / {args.password}")
+    print(f"Akun admin: {args.email}")
+    if generated:
+        print(f"Sandi dibuat otomatis dan disimpan di: {CRED_FILE}")
+        print("Baca file itu untuk masuk pertama kali, lalu ganti sandinya di Settings > Account.")
+    else:
+        print("Sandi: yang kamu berikan lewat --password / LOCALLEARN_ADMIN_PASSWORD / file sandi.")
     print("Buka http://localhost:%d, unggah PDF, lalu pilih mode di pemilih model." % args.port)
     return 0
 
