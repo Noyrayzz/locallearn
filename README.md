@@ -205,6 +205,15 @@ Tidak ada layer teks. Jalankan OCR dulu (mis. `ocrmypdf`), lalu unggah hasilnya.
 **Model tidak muncul di pemilih.**
 Cek Admin Panel > Functions: Pipe harus **Active**. Lalu refresh halaman.
 
+**`model ... not found` padahal modelnya sudah pernah diunduh.**
+Ollama yang dijalankan manual memakai `~/.ollama/models`, sedangkan app desktop
+bisa memakai folder lain (di mesin ini `D:\llm`). Setel dulu:
+
+```bat
+set OLLAMA_MODELS=D:\llm
+ollama serve
+```
+
 **"File PDF harus berasal dari berkas yang kamu unggah ke sini."**
 Pipe hanya mau membuka PDF di dalam direktori unggahan server. Kalau kamu
 menjalankan Open WebUI dengan `DATA_DIR`/`UPLOAD_DIR` non-standar, setel juga

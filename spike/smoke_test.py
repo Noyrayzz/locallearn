@@ -21,6 +21,7 @@ BASE = "http://localhost:8080"
 PIPE_ID = "pdf_study_pipe"
 HERE = pathlib.Path(__file__).resolve().parent
 PDF = HERE / "fixtures" / "materi.pdf"
+FIX = HERE / "fixtures"
 
 results: list[tuple[str, bool, str]] = []
 
@@ -169,15 +170,12 @@ def main() -> int:
     out4 = ask(tok, f"{PIPE_ID}.kuis", "lanjut", pdf_meta, chat_id=chat or None)
     check("lanjut advances to the next question", "Soal 2/" in out4, out4.split("\n")[0][:60])
 
-    # 5. Bad range -> clear error, not a traceback.
+    # 5. Bad range -> falls back to the document instead of demanding a retype.
     out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 900-950", pdf_meta)
-    check("out-of-document range gives a clear message",
-          "di luar dokumen" in out.lower(), out[:90])
+    check("an out-of-document range still answers, and says it fell back",
+          "# Ringkasan" in out and "seluruh dokumen" in out, out[-120:])
 
-    # 6. Non-PDF upload rejected.
-    txt = HERE / "fixtures" / "notes.txt"
-    txt.write_text("catatan biasa", encoding="utf-8")
-    txt_meta = upload(tok, txt)
+    txt_meta = upload(tok, FIX / "notes.txt")
     out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 1-2", txt_meta)
     check("non-PDF rejected with the required message",
           "Format file tidak didukung" in out, out[:90])

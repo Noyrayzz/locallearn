@@ -129,8 +129,8 @@ def main() -> int:
     # 5. A range past the end says how many pages there are and what to type.
     short_pdf = upload(tok, FIX / "labels.pdf")
     out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 47-86", short_pdf)
-    check("out-of-range points at a range that works",
-          "di luar dokumen" in out and "ringkas hlm 1-" in out, out[:110])
+    check("an impossible range still summarises, with a note",
+          "# Ringkasan" in out and "seluruh dokumen" in out, out[:100])
 
     # 6. A summary states how much of the file it stands on.
     out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 4-6", recall_pdf)

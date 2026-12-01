@@ -98,6 +98,44 @@ def main() -> int:
     check("an unreachable network produces a readable message",
           "internet" in error and "Traceback" not in error, error[:70])
 
+    # 6. Numbers in prose are not page instructions.
+    pages3 = [pipe.Page(number=i, label=f"hlm {i+1}", text="kisi kisi " * 30, kind="body")
+              for i in range(3)]
+    check("prose numbers are not read as a page range",
+          pipe.parse_page_range("tolong rangkumkan tambah dari internet kalo perlu", pages3) is None
+          and pipe.parse_page_range("apa yang terjadi tahun 1945-1949", pages3) is None)
+    check("a real page instruction is still read",
+          pipe.parse_page_range("ringkas hlm 1-15", pages3) == (1, 15)
+          and pipe.parse_page_range("4-9", pages3) == (4, 9))
+
+    # 7. A range past the end adjusts itself instead of asking the user to retype.
+    first, last, note = pipe._range_or_whole("ringkas hlm 49-58", pages3)
+    check("out-of-range falls back to the whole document",
+          (first, last) == (0, 2) and "seluruh dokumen" in note, note[:70])
+
+    # 8. "kalau perlu ambil dari internet" is already consent.
+    check("'kalo perlu' pre-authorises the search",
+          pipe._pre_authorized("tolong rangkumkan tambah dari internet kalo perlu")
+          and not pipe._pre_authorized("ringkas hlm 1-3"))
+    topical = [pipe.Page(number=i, label=f"hlm {i+1}", kind="body",
+                         text="Kisi-kisi ujian. Indikator: kebijakan romusha dan dampaknya "
+                              "bagi rakyat. Romusha memaksa kerja paksa. Dampak romusha berat.")
+               for i in range(3)]
+    query = pipe._search_query_for("tambah dari internet kalo perlu", topical)
+    check("a filler-only request searches the document topic, not its title",
+          "romusha" in query.lower() and "kisi" not in query.lower(), query[:60])
+
+    # 9. Fetching result pages must not become a request forger.
+    check("loopback and link-local targets are refused",
+          not pipe._is_public_url("http://127.0.0.1:8080/api/config")
+          and not pipe._is_public_url("http://169.254.169.254/latest/meta-data")
+          and not pipe._is_public_url("http://10.0.0.5/admin")
+          and not pipe._is_public_url("file:///etc/passwd"))
+    check("a public address is allowed",
+          pipe._is_public_url("https://93.184.216.34/"))
+    check("no page text is read from a private target",
+          pipe._page_text("http://127.0.0.1:9/", 2) == "")
+
     if os.environ.get("LOCALLEARN_LIVE_SEARCH") == "1":
         live, err = pipe._web_search("pendudukan jepang romusha", "", 3, 20)
         check("live search returns usable sources",
