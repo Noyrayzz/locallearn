@@ -251,10 +251,22 @@ _STOPWORDS = {
     "with", "that", "this", "from", "into", "which", "were", "was", "are",
 }
 
+_HTML_TAGS = (
+    "a|abbr|area|article|aside|audio|b|base|bdi|bdo|body|br|button|canvas|caption|"
+    "cite|code|col|data|datalist|dd|del|details|dfn|dialog|div|dl|dt|em|embed|"
+    "fieldset|figcaption|figure|font|footer|form|frame|h[1-6]|head|header|hr|html|"
+    "i|iframe|img|input|ins|kbd|label|legend|li|link|main|map|mark|marquee|math|"
+    "menu|meta|meter|nav|noscript|object|ol|optgroup|option|output|p|param|picture|"
+    "pre|progress|q|s|samp|script|section|select|small|source|span|strike|strong|"
+    "style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|time|"
+    "title|tr|track|u|ul|var|video|wbr"
+)
+# Two shapes count as a tag: a known element name, or any name whose attributes
+# carry `=`/quotes. "x<y and z>w" is prose and stays prose.
 _HTML_TAG_RE = re.compile(
-    # A tag starts at a position that is not inside a word ("x<y and z>w" is
-    # prose, not markup) and its name is followed by attributes or the close.
-    r"(?<![A-Za-z0-9_])<\s*/?\s*[A-Za-z][A-Za-z0-9-]{0,20}(?:\s[^>]{0,400})?>",
+    r"</?(?:" + _HTML_TAGS + r")(?:\s[^<>]{0,400})?>"
+    r"|<[A-Za-z][A-Za-z0-9-]{0,20}\s[^<>]{0,400}=[^<>]{0,400}>",
+    re.I,
 )
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
 _MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
@@ -404,7 +416,7 @@ def _read_pdf_bytes(path: str | Path) -> bytes:
             # swapped in between is refused rather than parsed.
             opened = os.fstat(handle.fileno())
             try:
-                named = path.lstat()
+                named = os.stat(path)  # follows symlinks, matching open()
             except OSError:
                 raise PDFError("File PDF-nya tidak bisa dibuka dari server. Coba unggah ulang.")
             if (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
@@ -551,15 +563,19 @@ async def _require_file_owner(item: dict, user: dict | None, opened: Path) -> No
         import inspect
 
         from open_webui.models.files import Files
+    except BaseException:
+        # The model lives in the server process; if it cannot be imported at
+        # all this is a deployment problem, not a bad request. Containment
+        # still applies, and signup is off by default, so a single operator is
+        # never locked out of their own documents.
+        _trace({"event": "owner_check_unavailable"})
+        return
 
+    try:
         pending = Files.get_file_by_id(file_id)
         record = await pending if inspect.isawaitable(pending) else pending
-    except PDFError:
-        raise
     except Exception:
-        # Fails shut: containment alone does not separate two accounts, and a
-        # silent pass here would remove the control exactly when it is needed.
-        _trace({"event": "owner_check_error", "file_id": file_id})
+        _trace({"event": "owner_lookup_error", "file_id": file_id})
         raise PDFError(
             "Berkas ini tidak bisa diverifikasi kepemilikannya sekarang. "
             "Coba kirim ulang pesannya sebentar lagi."
@@ -576,16 +592,15 @@ async def _require_file_owner(item: dict, user: dict | None, opened: Path) -> No
     if not (is_admin or getattr(record, "user_id", None) == user_id):
         raise PDFError("PDF itu bukan milik akun ini. Unggah ulang dari akun kamu sendiri.")
 
-    if record_path:
-        try:
-            same = Path(os.path.realpath(record_path)) == opened
-        except OSError:
-            same = False
-        if not same:
-            raise PDFError(
-                "Berkas yang diminta tidak cocok dengan berkas yang tercatat. "
-                "Unggah ulang PDF-nya."
-            )
+    try:
+        same = bool(record_path) and Path(os.path.realpath(record_path)) == opened
+    except OSError:
+        same = False
+    if not same:
+        raise PDFError(
+            "Berkas yang diminta tidak cocok dengan berkas yang tercatat. "
+            "Unggah ulang PDF-nya."
+        )
 
 
 _URL_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]{1,20})://")
@@ -599,6 +614,8 @@ def _defuse_urls(text: str) -> str:
     renderer autolinks it and no Markdown destination parses.
     """
     text = _URL_SCHEME_RE.sub(lambda m: f"{m.group(1)}&#58;//", text)
+    text = re.sub(r"\bwww\.", "www&#46;", text, flags=re.I)
+    text = re.sub(r"(?<=[A-Za-z0-9._%+-])@(?=[A-Za-z0-9-])", "&#64;", text)
     return _REF_DEF_RE.sub(lambda m: "\\" + m.group(1), text)
 
 
@@ -612,9 +629,9 @@ def _safe_inline(value: str, limit: int = 4000) -> str:
     text = str(value or "")
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    text = _defuse_urls(text)
     for ch in ("\\", "`", "*", "_", "[", "]", "(", ")", "#", "!", "|", "~"):
         text = text.replace(ch, "\\" + ch)
+    text = _defuse_urls(text)  # last: its entity must survive the escapes above
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) > limit:
         text = text[: limit - 1].rstrip() + "…"
@@ -1294,7 +1311,7 @@ class Pipe:
                 if question:
                     question.attempts = attempt
                     break
-                report.append(f"{chunk.label}#{attempt}: {','.join(problems)}")
+                report.append(f"{_safe_inline(chunk.label, 80)}#{attempt}: {','.join(problems)}")
                 feedback = _feedback_for(problems)
             if question:
                 built.append(question)

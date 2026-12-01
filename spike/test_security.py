@@ -45,6 +45,42 @@ def load_pipe():
     return module
 
 
+def _fake_files(records: dict):
+    """Stand in for open_webui's Files model so ownership can be tested offline."""
+    import contextlib
+    import types
+
+    module = types.ModuleType("open_webui.models.files")
+
+    class _Files:
+        @staticmethod
+        def get_file_by_id(file_id):
+            return records.get(file_id)
+
+    module.Files = _Files
+    parent = types.ModuleType("open_webui")
+    parent.__path__ = []
+    models = types.ModuleType("open_webui.models")
+    models.__path__ = []
+    parent.models = models
+    models.files = module
+
+    @contextlib.contextmanager
+    def ctx():
+        saved = {k: sys.modules.get(k) for k in ("open_webui", "open_webui.models", "open_webui.models.files")}
+        sys.modules.update({"open_webui": parent, "open_webui.models": models, "open_webui.models.files": module})
+        try:
+            yield
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = value
+
+    return ctx()
+
+
 def make_pdf(path: pathlib.Path, pages: int) -> None:
     doc = pymupdf.open()
     for i in range(pages):
@@ -203,6 +239,40 @@ def main() -> int:
             check("an attachment without a verifiable file id is refused", False, "accepted")
         except pipe.PDFError as exc:
             check("an attachment without a verifiable file id is refused", True, str(exc)[:44])
+
+        # ownership: the record must be this user's AND name the file we open
+        import types as _types
+
+        def rec(user_id, path):
+            return _types.SimpleNamespace(user_id=user_id, path=str(path))
+
+        def attempt_owner(item, user, records):
+            with _fake_files(records):
+                try:
+                    asyncio.run(pipe._require_file_owner(item, user, pathlib.Path(os.path.realpath(inside))))
+                    return "accepted"
+                except pipe.PDFError as exc:
+                    return f"refused: {exc}"
+
+        mine = {"f1": rec("u1", inside)}
+        theirs = {"f2": rec("u2", inside)}
+        elsewhere = {"f3": rec("u1", victim)}
+        no_path = {"f4": _types.SimpleNamespace(user_id="u1", path=None)}
+
+        def item_with(fid):
+            return {"type": "file", "file": {"id": fid, "filename": inside.name, "path": str(inside)}}
+
+        owner = {"id": "u1", "role": "user"}
+        check("owner check accepts the caller's own upload",
+              attempt_owner(item_with("f1"), owner, mine) == "accepted")
+        check("owner check refuses another account's record",
+              attempt_owner(item_with("f2"), owner, theirs).startswith("refused"))
+        check("owner check refuses a record naming a different file",
+              attempt_owner(item_with("f3"), owner, elsewhere).startswith("refused"))
+        check("owner check refuses a record with no stored path",
+              attempt_owner(item_with("f4"), owner, no_path).startswith("refused"))
+        check("admin may read but must still match the stored path",
+              attempt_owner(item_with("f3"), {"id": "root", "role": "admin"}, elsewhere).startswith("refused"))
 
     # 8. page labels come from the PDF and must be escaped wherever they are shown
     with tempfile.TemporaryDirectory() as tmp:
