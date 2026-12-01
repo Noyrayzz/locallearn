@@ -114,6 +114,33 @@ kutipannya, lalu nilai sendiri. Model tidak pernah menilai jawabanmu.
 
 ---
 
+## Kalau materinya kurang
+
+LocalLearn tidak searching sendiri. Setelah ringkasan, kalau kode melihat materinya
+tidak cukup — halaman banyak yang kosong/scan, atau pertanyaanmu memakai istilah yang
+tidak ada di dokumen — dia menawarkan:
+
+> Materi ini kemungkinan belum cukup: pertanyaanmu memakai istilah yang tidak ada di
+> materi ini.
+> Kalau mau, ketik **cari di internet dampak ekonomi pendudukan jepang** atau cuma
+> **ya**, dan aku cari di luar materi ini.
+
+Kalau kamu setuju, hasil web muncul dengan label jelas:
+
+- judulnya **"Jawaban dari internet"**, dengan catatan bahwa nomor halaman PDF tidak
+  berlaku di situ;
+- jawaban disusun **hanya** dari kutipan hasil pencarian, dengan penanda `[1]`, `[2]`;
+- daftar sumbernya ditempel oleh kode (judul + URL asli), bukan dikarang model;
+- offline atau diblokir → pesan jelas, bukan error.
+
+Kamu juga bisa langsung minta tanpa menunggu tawaran: `cari di internet <pertanyaan>`
+— bahkan tanpa mengunggah PDF.
+
+Valve yang mengatur: `ENABLE_WEB_SEARCH` (default nyala), `SEARXNG_URL` (kosong =
+DuckDuckGo), `MAX_WEB_RESULTS` (4), `SEARCH_TIMEOUT` (15 detik).
+
+---
+
 ## Batasan yang disengaja
 
 - **PDF saja.** DOCX/PPTX dan OCR belum ada; PDF hasil scan ditolak dengan pesan jelas.
