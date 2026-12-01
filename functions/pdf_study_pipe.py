@@ -263,12 +263,21 @@ _HTML_TAGS = (
 )
 # Two shapes count as a tag: a known element name, or any name whose attributes
 # carry `=`/quotes. "x<y and z>w" is prose and stays prose.
+# Single letters that are also maths variables. They only count as markup when
+# the tag is unambiguous: closed immediately, or carrying a quoted value.
+_AMBIGUOUS_TAGS = {"a", "b", "i", "p", "q", "s", "u"}
+
 _HTML_TAG_RE = re.compile(
-    # Shape A: an element name closed immediately ("<b>", "</template>").
-    r"</?(?:" + _HTML_TAGS + r")\s*/?>"
-    # Shape B: any name whose attributes carry a value ("<img src=x>",
-    # "<svg/onload=alert(1)">). Prose such as "a<b maka c>d" matches neither.
-    r"|<[A-Za-z][A-Za-z0-9-]{0,20}[\s/][^<>]{0,400}=[^<>]{0,400}>",
+    # closing tag, self-closing tag
+    r"</(?:[A-Za-z][A-Za-z0-9-]{0,20})\s*/?>"
+    r"|<(?:[A-Za-z][A-Za-z0-9-]{0,20})\s*/>"
+    # an element name closed immediately ("<b>", "<details>")
+    r"|<(?:" + _HTML_TAGS + r")>"
+    # any name carrying a quoted value, slash-joined included ("<a href=\"x\">")
+    r"|<[A-Za-z][A-Za-z0-9-]{0,20}[\s/][^<>]{0,400}=[\s]*(?:\"[^\"]{0,300}\"|'[^']{0,300}')[^<>]{0,400}>"
+    # a non-ambiguous name followed by attributes, quoted or not ("<details open>",
+    # "<img src=x>"); "a<b dan c=a+b>d" stays prose because "b" is ambiguous
+    r"|<(?!\s)(?:" + "|".join(t for t in _HTML_TAGS.split("|") if t not in _AMBIGUOUS_TAGS) + r")[\s/][^<>]{0,400}>",
     re.I,
 )
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
@@ -493,7 +502,7 @@ def _uploads_roots() -> list[Path]:
         from open_webui.config import UPLOAD_DIR as _owui_upload_dir
 
         add(_owui_upload_dir)
-    except BaseException:
+    except (SystemExit, Exception):
         # Never let an optional fallback end the request: this import can fail
         # on a server started without its secret key, and the env vars below
         # are enough to locate uploads.

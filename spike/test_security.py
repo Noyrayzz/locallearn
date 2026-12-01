@@ -125,44 +125,38 @@ def main() -> int:
         except pipe.PDFError:
             check(".. traversal out of the root is refused", True)
 
-        # 3. symlink named *.pdf pointing at the victim
+        # 3. a symlink named *.pdf is refused -- tested deterministically: on a
+        # Windows host without link privilege creating one is impossible, so the
+        # flag is driven directly on a path that exists.
+        def symlink_flagged(path_: pathlib.Path) -> str:
+            real_is_symlink = pathlib.Path.is_symlink
+            with unittest.mock.patch.object(
+                pathlib.Path,
+                "is_symlink",
+                lambda self: True if str(self) == str(path_) else real_is_symlink(self),
+            ):
+                try:
+                    pipe._resolve_upload_path(str(path_), [root])
+                    return "accepted"
+                except pipe.PDFError:
+                    return "refused"
+
+        check("a symlink named *.pdf is refused", symlink_flagged(inside) == "refused",
+              "flag driven directly")
+
         link = root / "innocent.pdf"
         try:
             link.symlink_to(victim)
         except (OSError, NotImplementedError):
-            # Windows without developer mode cannot create links; drive the
-            # resolver's canonicalisation path directly instead of skipping.
-            real_realpath = os.path.realpath
-            with unittest.mock.patch.object(
-                pipe.os.path,
-                "realpath",
-                side_effect=lambda arg: str(victim) if str(arg) == str(link) else real_realpath(arg),
-            ):
-                try:
-                    pipe._resolve_upload_path(str(link), [root])
-                    check("symlink named *.pdf is refused", False, "accepted")
-                except pipe.PDFError:
-                    check("symlink named *.pdf is refused", True, "simulated: resolves outside root")
+            check("a real symlink to another document is refused",
+                  symlink_flagged(inside) == "refused",
+                  "link creation unavailable; flag driven directly")
         else:
             try:
                 pipe._resolve_upload_path(str(link), [root])
-                check("symlink named *.pdf is refused", False, "accepted")
+                check("a real symlink to another document is refused", False, "accepted")
             except pipe.PDFError:
-                check("symlink named *.pdf is refused", True)
-
-        # 3b. a symlink to another file *inside* the root: containment cannot tell
-        # it apart from a copy, so the link itself must be refused.
-        inner_link = root / "alias.pdf"
-        try:
-            inner_link.symlink_to(inside)
-        except (OSError, NotImplementedError):
-            pass
-        else:
-            try:
-                pipe._resolve_upload_path(str(inner_link), [root])
-                check("a symlink inside the root is refused", False, "accepted")
-            except pipe.PDFError:
-                check("a symlink inside the root is refused", True)
+                check("a real symlink to another document is refused", True)
 
         # 4. the legitimate case still works
         try:
@@ -239,6 +233,22 @@ def main() -> int:
         check("any real HTML tag counts as markup",
               pipe._has_markup("<b>halo</b>") and pipe._has_markup("</template>"),
               "<b>")
+        check("a tag glued to a word is still a tag",
+              pipe._has_markup("kata<b>tebal</b>")
+              and pipe._has_markup("x<img src=x onerror=alert(1)>"),
+              "kata<b>")
+        check("slash-joined tags are rejected",
+              pipe._has_markup("<svg/onload=alert(1)>")
+              and pipe._has_markup("<img/src=x onerror=1>"),
+              "<svg/onload=…>")
+        check("prose with an equation between brackets is not markup",
+              not pipe._has_markup("Jika a<b dan c=a+b>d maka hipotesis ditolak.")
+              and not pipe._has_markup("Bandingkan a<b dengan c=d>e pada tabel 3.")
+              and not pipe._has_markup("Nilai p<0,05 dianggap signifikan, r>0,8 kuat."),
+              "a<b dan c=a+b>d")
+        check("valueless attributes on a known element are rejected",
+              pipe._has_markup("<details open>") and pipe._has_markup("<video controls>"),
+              "<details open>")
         ref = pipe._safe_block("[ref]: http://a.invalid/x\n\n[klik][ref] dan https://b.invalid")
         import re as _re
         check("reference links and bare URLs cannot stay clickable",
