@@ -675,12 +675,13 @@ class Pipe:
         self.name = "LocalLearn"
 
     # FR-13: the two modes appear as separate models in the picker.
-    # Open WebUI prepends the function name to every sub-model, so keep these
-    # short — the picker already shows "LocalLearn" in front.
+    # Open WebUI concatenates the function name with each sub-model name with no
+    # separator ("LocalLearn" + "Ringkasan"). Leading separator here is what
+    # makes the picker read "LocalLearn · Ringkasan Bertahap".
     def pipes(self) -> list[dict]:
         return [
-            {"id": "ringkasan", "name": "Ringkasan Bertahap"},
-            {"id": "kuis", "name": "Kuis & Active Recall"},
+            {"id": "ringkasan", "name": " · Ringkasan Bertahap"},
+            {"id": "kuis", "name": " · Kuis & Active Recall"},
         ]
 
     async def pipe(
