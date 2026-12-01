@@ -150,6 +150,20 @@ def main() -> int:
             except pipe.PDFError:
                 check("symlink named *.pdf is refused", True)
 
+        # 3b. a symlink to another file *inside* the root: containment cannot tell
+        # it apart from a copy, so the link itself must be refused.
+        inner_link = root / "alias.pdf"
+        try:
+            inner_link.symlink_to(inside)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            try:
+                pipe._resolve_upload_path(str(inner_link), [root])
+                check("a symlink inside the root is refused", False, "accepted")
+            except pipe.PDFError:
+                check("a symlink inside the root is refused", True)
+
         # 4. the legitimate case still works
         try:
             resolved = pipe._resolve_upload_path(str(inside), [root])
@@ -273,21 +287,37 @@ def main() -> int:
               attempt_owner(item_with("f4"), owner, no_path).startswith("refused"))
         check("admin may read but must still match the stored path",
               attempt_owner(item_with("f3"), {"id": "root", "role": "admin"}, elsewhere).startswith("refused"))
+        check("admin reading with a matching path is allowed",
+              attempt_owner(item_with("f1"), {"id": "root", "role": "admin"}, mine) == "accepted")
 
-    # 8. page labels come from the PDF and must be escaped wherever they are shown
+        # the whole open path must work for a caller, not only the refusal branch
+        with _fake_files(mine):
+            _p, ok_pages, _d = asyncio.run(engine._open_pdf(
+                [item_with("f1")], {"id": "u1", "role": "user"}))
+        check("open_pdf succeeds for the owner's own upload", len(ok_pages) == 2, f"{len(ok_pages)} pages")
+
+    # 8. page labels come from the PDF and must be escaped where they are shown,
+    #    including the rendered summary heading (keep the range inside the budget
+    #    so the summary is actually produced).
+    class _StubModel:
+        def __init__(self):
+            self.stats: list[dict] = []
+
+        async def chat(self, messages, **kwargs):
+            return "## Peta Konsep\n- klorofil menyerap cahaya\n## Poin Inti\n1. fotosistem"
+
     with tempfile.TemporaryDirectory() as tmp:
         poisoned = pathlib.Path(tmp) / "labels.pdf"
         doc = pymupdf.open()
-        for i in range(40):
+        for i in range(9):
             page = doc.new_page()
             page.insert_textbox(
                 pymupdf.Rect(40, 40, 555, 800),
                 f"Bab {i + 1}\n\n" + "fotosintesis memakai klorofil untuk menyerap cahaya. " * 20,
                 fontsize=9,
             )
-
-        # Labels are arbitrary strings in the /PageLabels number tree; a prefix
-        # is enough to carry Markdown image syntax into the chat pane.
+        # Labels are arbitrary strings in the /PageLabels number tree; a prefix is
+        # enough to carry Markdown image syntax into the chat pane.
         doc.set_page_labels([{
             "startpage": 0,
             "prefix": "![x](http://attacker.invalid/p.png) ",
@@ -303,10 +333,14 @@ def main() -> int:
             "file": {"filename": poisoned.name, "path": str(poisoned)},
         }]))
         reply = asyncio.run(
-            engine._mode_summary("ringkas hlm 1-40", pages, digest, "chat-y", object())
+            engine._mode_summary("ringkas hlm 1-9", pages, digest, "chat-y", _StubModel())
         )
         check("a hostile page label cannot render as an image",
-              "![" not in reply and "](" not in reply, reply[:52])
+              "![" not in reply and "](" not in reply and "&lt;img" not in reply,
+              reply[:52])
+        check("the summary body keeps its headings",
+              "## Peta Konsep" in reply and "## Poin Inti" in reply,
+              reply[:40])
 
     passed = sum(1 for ok, _, _ in results if ok)
     total = len(results)

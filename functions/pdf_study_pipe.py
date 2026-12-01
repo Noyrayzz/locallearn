@@ -264,8 +264,11 @@ _HTML_TAGS = (
 # Two shapes count as a tag: a known element name, or any name whose attributes
 # carry `=`/quotes. "x<y and z>w" is prose and stays prose.
 _HTML_TAG_RE = re.compile(
-    r"</?(?:" + _HTML_TAGS + r")(?:\s[^<>]{0,400})?>"
-    r"|<[A-Za-z][A-Za-z0-9-]{0,20}\s[^<>]{0,400}=[^<>]{0,400}>",
+    # Shape A: an element name closed immediately ("<b>", "</template>").
+    r"</?(?:" + _HTML_TAGS + r")\s*/?>"
+    # Shape B: any name whose attributes carry a value ("<img src=x>",
+    # "<svg/onload=alert(1)">). Prose such as "a<b maka c>d" matches neither.
+    r"|<[A-Za-z][A-Za-z0-9-]{0,20}[\s/][^<>]{0,400}=[^<>]{0,400}>",
     re.I,
 )
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]{0,200}\]\s*\([^)]{0,400}\)")
@@ -522,6 +525,9 @@ def _resolve_upload_path(raw: str, extra_roots: list[Path] | None = None) -> Pat
             "Setel DATA_DIR atau UPLOAD_DIR lalu jalankan ulang."
         )
 
+    if candidate.is_symlink():
+        raise PDFError("Berkas PDF tidak boleh berupa tautan. Unggah ulang PDF-nya.")
+
     real = Path(os.path.realpath(candidate))
     for root in roots:
         root_real = Path(os.path.realpath(root))
@@ -563,7 +569,7 @@ async def _require_file_owner(item: dict, user: dict | None, opened: Path) -> No
         import inspect
 
         from open_webui.models.files import Files
-    except BaseException:
+    except Exception:
         # The model lives in the server process; if it cannot be imported at
         # all this is a deployment problem, not a bad request. Containment
         # still applies, and signup is off by default, so a single operator is
@@ -583,7 +589,8 @@ async def _require_file_owner(item: dict, user: dict | None, opened: Path) -> No
 
     if record is None:
         raise PDFError(
-            "Berkas itu tidak ada di server ini. Unggah ulang PDF-nya, lalu kirim pesan lagi."
+            "Berkas itu tidak ditemukan atau belum bisa dibaca sekarang. "
+            "Coba kirim ulang pesannya; kalau tetap gagal, unggah ulang PDF-nya."
         )
 
     user_id = user.get("id")
