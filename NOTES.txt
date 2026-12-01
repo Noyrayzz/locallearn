@@ -1,0 +1,44 @@
+LocalLearn — catatan kerja
+
+Tujuan: PRD LocalLearn v2 (Dec 1 2026) -> MVP yang jalan.
+
+Status: Phase 0 selesai dan lulus gerbang. Fase 1 (kode MVP) sudah berjalan
+lebih jauh dari yang diminta PRD karena spike-nya sendiri butuh Pipe nyata
+untuk mengukur.
+
+Lokasi: D:\code\locallearn
+
+Yang sudah jadi dan TERVERIFIKASI jalan:
+  - functions/pdf_study_pipe.py   Pipe lengkap: 2 mode, validasi anti-halusinasi,
+                                  filter halaman, cache, state sesi, progres.
+  - scripts/install-windows.bat   FR-02
+  - scripts/install-linux-mac.sh  FR-01
+  - scripts/install_pipe.py       daftarkan Pipe + verifikasi mode muncul
+  - scripts/run-windows.bat       FR-03
+  - scripts/run-linux-mac.sh      FR-03
+  - README.md                     FR-15
+  - docs/phase-0-findings.md      hasil ukur + rekomendasi PRD v3
+  - spike/run_all.py              gerbang rilis FR-14
+
+Hasil terakhir gerbang rilis: ALL CHECKS PASSED
+  benchmark    5/5 semua metrik 100%
+  smoke test   16/16
+  edge cases   4/4
+
+Temuan yang mengubah PRD (detail di docs/phase-0-findings.md):
+  1. Risiko #2 SALAH: BYPASS_EMBEDDING_AND_RETRIEVAL tetap menyuntikkan seluruh
+     teks dokumen ke prompt (78%). Wajib pakai __metadata__["user_prompt"].
+  2. Open WebUI memanggil Pipe untuk tugas internal (__task__), harus dibalas "".
+  3. Windows: hardcode '/tmp' di open_webui/utils/machines/managed.py mematikan
+     server saat import. Butuh TMPDIR.
+  4. Venv uv tanpa pip -> requirements: di frontmatter bikin create function 400.
+  5. Validator distraktor versi PRD (token-based) false positive 60%; harus
+     berbasis frasa.
+  6. presets/*.json tidak diperlukan, pipes() terbukti jalan.
+
+Belum dikerjakan:
+  - Evaluasi 20 dokumen (G-1 belum bisa diklaim; baru 1 dokumen / 5 soal)
+  - Pembanding Gemma 3 4B (risiko #5 belum tuntas)
+  - Uji di mesin 8 GB asli (semua angka dari 16 GB)
+  - LICENSE file
+  - Cek num_ctx=4096 cukup untuk langkah merge ringkasan panjang

@@ -1,0 +1,1128 @@
+"""
+title: LocalLearn
+author: LocalLearn
+version: 0.1.0
+requirements: pymupdf
+"""
+
+# LocalLearn — offline study assistant for Open WebUI.
+#
+# One Pipe, two modes (Ringkasan Bertahap / Kuis & Active Recall). The model only
+# writes prose; page numbers, quotes, answer keys, and answer grading are decided
+# here in code. RAG is never used: the PDF is parsed directly with pymupdf so page
+# boundaries survive.
+#
+# Structure guide for contributors (US-10):
+#   Page extraction ....... _extract_pages()
+#   Page filtering ........ _classify_page() / _usable_pages()
+#   Chunking .............. _summary_chunks() / _question_chunks()
+#   LLM calls ............. _ollama_chat()
+#   Question validation ... validate_question()   <- the anti-hallucination gate
+#   Cache / session state . _cache_*() / _session_*()
+#   Modes ................. pipes() / _mode_summary() / _mode_quiz() / _mode_recall()
+#   Range parsing ......... parse_page_range()
+#
+# To add a mode: add an entry to pipes() and branch in pipe(). Keep all page
+# numbers and quotes coming from _extract_pages(), never from model output.
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import tempfile
+import time
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from pathlib import Path
+
+import pymupdf
+from pydantic import BaseModel, Field
+
+# --------------------------------------------------------------------------- #
+# Tunables
+# --------------------------------------------------------------------------- #
+
+MIN_PAGE_CHARS = 50          # FR-05: below this a page is "empty"
+SCAN_PAGE_RATIO = 0.5        # FR-05: fraction of empty pages that means "scanned"
+SUMMARY_GROUP_PAGES = 3      # FR-06: pages per summary step
+MAX_QUESTIONS = 5            # FR-08
+QUOTE_MATCH_THRESHOLD = 0.86 # FR-09 fuzzy floor for source_quote
+MAX_QUESTION_ATTEMPTS = 2    # FR-09: retry once, then drop the chunk
+
+# Markers that identify pages we do not want to study from.
+_TOC_RE = re.compile(r"^\s*(daftar\s+isi|table\s+of\s+contents|contents)\s*$", re.I | re.M)
+_REF_RE = re.compile(r"^\s*(daftar\s+pustaka|referensi|bibliography|references)\s*$", re.I | re.M)
+_DOT_LEADER_RE = re.compile(r"\.{4,}\s*\d+\s*$", re.M)
+_PAGE_NOISE_RE = re.compile(r"^\s*(?:-\s*)?\d{1,4}(?:\s*-)?\s*$")
+
+
+# --------------------------------------------------------------------------- #
+# Data structures
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Page:
+    number: int              # 0-based index in the PDF
+    label: str               # what the user sees: page.get_label() or "hlm PDF ke-N"
+    text: str
+    kind: str = "body"       # body | too_short | toc | references | blank
+
+
+@dataclass
+class Chunk:
+    pages: list[Page]
+    text: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.text:
+            self.text = "\n\n".join(
+                f"[{p.label}]\n{p.text}" for p in self.pages if p.text.strip()
+            )
+
+    @property
+    def label(self) -> str:
+        labels = [p.label for p in self.pages]
+        return labels[0] if len(labels) == 1 else f"{labels[0]}–{labels[-1]}"
+
+    @property
+    def source_quote_pool(self) -> str:
+        """Chunk text without the page-label markers, for quote matching."""
+        return "\n".join(p.text for p in self.pages)
+
+
+@dataclass
+class Question:
+    question: str
+    options: list[str]
+    answer_index: int
+    explanation: str
+    source_quote: str
+    page_label: str
+    page_index: int
+    attempts: int = 1
+    warnings: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {
+            "question": self.question,
+            "options": self.options,
+            "answer_index": self.answer_index,
+            "explanation": self.explanation,
+            "source_quote": self.source_quote,
+            "page_label": self.page_label,
+            "page_index": self.page_index,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# Text helpers and the validator (FR-09)
+# --------------------------------------------------------------------------- #
+
+def _normalize(text: str) -> str:
+    """Lowercase, collapse whitespace, drop punctuation. Used for all matching."""
+    text = text.replace("\u00ad", "").replace("\u2019", "'").replace("\u2013", "-")
+    text = re.sub(r"[^\w\s'-]", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _quote_matches(quote: str, pool: str) -> tuple[bool, float]:
+    """True when `quote` really occurs in `pool`. Returns (ok, score).
+
+    Exact substring first (cheap, strict). Otherwise fall back to a fuzzy
+    comparison against sliding windows of the pool, which tolerates the model
+    fixing hyphenation or punctuation but does not tolerate invented sentences.
+    """
+    nq, npool = _normalize(quote), _normalize(pool)
+    if not nq or not npool:
+        return False, 0.0
+    if nq in npool:
+        return True, 1.0
+
+    # Fuzzy: compare the quote against same-length windows, in steps that keep
+    # this O(len(pool)/step) rather than O(n^2) on a long chunk.
+    window = len(nq)
+    if window > len(npool):
+        return False, SequenceMatcher(None, nq, npool).ratio()
+    best = 0.0
+    step = max(1, window // 4)
+    for start in range(0, len(npool) - window + 1, step):
+        ratio = SequenceMatcher(None, nq, npool[start:start + window]).ratio()
+        if ratio > best:
+            best = ratio
+            if best >= 0.97:
+                break
+    return best >= QUOTE_MATCH_THRESHOLD, best
+
+
+def validate_question(raw: str, chunk: Chunk) -> tuple[Question | None, list[str]]:
+    """The anti-hallucination gate. Returns (question, problems).
+
+    A question is only shown if every check passes. Problems are reported so the
+    caller can retry with feedback and so the benchmark can count failure modes.
+    """
+    problems: list[str] = []
+
+    data = _load_json_object(raw)
+    if data is None:
+        return None, ["json_invalid"]
+
+    question = str(data.get("question") or "").strip()
+    options = data.get("options")
+    quote = str(data.get("source_quote") or "").strip()
+    explanation = str(data.get("explanation") or "").strip()
+    answer_index = data.get("answer_index")
+
+    if not question:
+        problems.append("question_empty")
+    if not isinstance(options, list) or len(options) != 4:
+        problems.append("options_not_four")
+        options = list(options)[:4] if isinstance(options, list) else []
+    if not all(isinstance(o, str) and o.strip() for o in options):
+        problems.append("options_blank")
+    if not isinstance(answer_index, int) or not 0 <= answer_index <= 3:
+        problems.append("answer_index_invalid")
+        answer_index = 0
+    if not quote:
+        problems.append("quote_missing")
+    if not explanation:
+        problems.append("explanation_missing")
+
+    pool = chunk.source_quote_pool
+    score = 1.0
+    if quote:
+        ok, score = _quote_matches(quote, pool)
+        if not ok:
+            problems.append(f"quote_not_in_chunk:{score:.2f}")
+
+    # The key must be supported by the quote; distractors must not be lifted
+    # verbatim out of it.
+    if quote and options and isinstance(answer_index, int):
+        key = options[answer_index]
+        nquote = _normalize(quote)
+
+        # Tokens of the key that carry meaning (drop stopwords/short words).
+        key_tokens = [
+            t for t in _normalize(key).split()
+            if len(t) > 3 and t not in _STOPWORDS
+        ]
+        if key_tokens and not any(t in nquote for t in key_tokens):
+            problems.append("key_not_in_quote")
+
+        for i, opt in enumerate(options):
+            if i == answer_index or not isinstance(opt, str):
+                continue
+            if _distractor_lifted_from(opt, nquote):
+                problems.append("distractor_in_quote")
+
+    if problems:
+        return None, problems
+
+    page = _page_for_quote(chunk, quote)
+    q = Question(
+        question=question,
+        options=[o.strip() for o in options],
+        answer_index=int(answer_index),
+        explanation=explanation,
+        source_quote=quote,
+        page_label=page.label,
+        page_index=page.number,
+    )
+    if score < 1.0:
+        q.warnings.append(f"quote_fuzzy:{score:.2f}")
+    return q, []
+
+
+_STOPWORDS = {
+    "yang", "dan", "atau", "dengan", "untuk", "pada", "dalam", "dari", "tidak",
+    "adalah", "akan", "juga", "karena", "oleh", "ini", "itu", "the", "and",
+    "with", "that", "this", "from", "into", "which", "were", "was", "are",
+}
+
+
+def _distractor_lifted_from(option: str, nquote: str) -> bool:
+    """True only when the distractor reproduces the quote's own wording.
+
+    Checking every content word is too strict: "Di stroma" is a legitimate
+    distractor against a quote that mentions stroma, because the quote affirms
+    a different location. What actually signals a broken option is the model
+    copying the *phrasing* — a multi-word span lifted verbatim — so compare
+    contiguous phrases, not an unordered bag of tokens.
+    """
+    tokens = [
+        t for t in _normalize(option).split()
+        if len(t) > 2 and t not in _STOPWORDS
+    ]
+    if len(tokens) < 2:
+        return False
+
+    # Longest verbatim run of the option's tokens inside the quote.
+    best_run, run = 0, 0
+    for start in range(len(tokens)):
+        for end in range(start + 2, len(tokens) + 1):
+            span = " ".join(tokens[start:end])
+            if span in nquote:
+                run = end - start
+                best_run = max(best_run, run)
+
+    # Two words is a coincidence; three or more is copied phrasing. Also flag
+    # the case where the whole option appears as a contiguous block.
+    if len(tokens) >= 3 and best_run >= 3:
+        return True
+    if len(tokens) == 2 and f" {tokens[0]} {tokens[1]} " in f" {nquote} ":
+        return True
+    return False
+
+
+def _page_for_quote(chunk: Chunk, quote: str) -> Page:
+    """Attach the page the quote came from — decided in code, never by the model."""
+    best, best_score = chunk.pages[0], -1.0
+    for page in chunk.pages:
+        if not page.text.strip():
+            continue
+        ok, score = _quote_matches(quote, page.text)
+        score = 1.0 if ok and score == 1.0 else score
+        if score > best_score:
+            best, best_score = page, score
+    return best
+
+
+def _load_json_object(text: str) -> dict | None:
+    """Pull the first JSON object out of a model reply, tolerating fences."""
+    if not text:
+        return None
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text).strip()
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        pass
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(text[start:end + 1])
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# PDF extraction and filtering (FR-04, FR-05)
+# --------------------------------------------------------------------------- #
+
+class PDFError(Exception):
+    """Raised for user-facing PDF problems; the message is shown verbatim."""
+
+
+def _page_label(page: pymupdf.Page, index: int) -> str:
+    try:
+        label = page.get_label()
+    except Exception:
+        label = ""
+    label = (label or "").strip()
+    return label or f"hlm PDF ke-{index + 1}"
+
+
+def _classify_page(text: str) -> str:
+    stripped = text.strip()
+    if len(stripped) < MIN_PAGE_CHARS:
+        return "blank"
+    head = "\n".join(stripped.splitlines()[:6])
+    if _TOC_RE.search(head) or len(_DOT_LEADER_RE.findall(stripped)) >= 3:
+        return "toc"
+    if _REF_RE.search(head):
+        return "references"
+    return "body"
+
+
+def _extract_pages(path: str | Path) -> list[Page]:
+    """Read page text with labels preserved. Raises PDFError with a user message."""
+    path = Path(path)
+    if path.suffix.lower() != ".pdf":
+        raise PDFError("Format file tidak didukung. Gunakan PDF.")
+    if not path.exists():
+        raise PDFError("File tidak ditemukan. Unggah ulang PDF-nya.")
+    try:
+        doc = pymupdf.open(path)
+    except Exception:
+        raise PDFError("PDF rusak atau terkunci. Coba simpan ulang file-nya.")
+    try:
+        pages = []
+        for i, page in enumerate(doc):
+            text = page.get_text("text") or ""
+            # Drop bare page numbers so they don't pollute quotes.
+            text = "\n".join(
+                line for line in text.splitlines()
+                if not _PAGE_NOISE_RE.match(line)
+            )
+            pages.append(Page(number=i, label=_page_label(page, i), text=text.strip()))
+        return pages
+    finally:
+        doc.close()
+
+
+def _usable_pages(pages: list[Page], check_scan: bool = True) -> list[Page]:
+    """Annotate pages and refuse documents that are essentially scans."""
+    for page in pages:
+        page.kind = _classify_page(page.text)
+
+    empty = [p for p in pages if p.kind == "blank"]
+    if check_scan and pages and len(empty) / len(pages) >= SCAN_PAGE_RATIO:
+        raise PDFError(
+            "PDF ini tampaknya hasil scan, jadi teksnya belum bisa dibaca. "
+            "OCR belum didukung di versi ini. Coba PDF berteks atau jalankan OCR dulu."
+        )
+    return pages
+
+
+def _body_pages(pages: list[Page]) -> list[Page]:
+    return [p for p in pages if p.kind == "body" and p.text.strip()]
+
+
+def _summary_chunks(pages: list[Page], size: int = SUMMARY_GROUP_PAGES) -> list[Chunk]:
+    body = _body_pages(pages)
+    return [Chunk(pages=body[i:i + size]) for i in range(0, len(body), size)]
+
+
+def _question_chunks(pages: list[Page]) -> list[Chunk]:
+    """FR-08: one clean page = one question. Skips junk pages entirely."""
+    return [Chunk(pages=[p]) for p in _body_pages(pages) if len(p.text) >= 200]
+
+
+def parse_page_range(text: str, pages: list[Page]) -> tuple[int, int] | None:
+    """Read a page range from free text. Returns (first, last) or None.
+
+    Accepts "ringkas hlm 1-15", "halaman 3 sampai 7", "pages 4-9", "5-10",
+    "hlm 4", and roman-numeral labels for front matter ("hlm i-iii").
+    Either side may be arabic or roman; the caller resolves labels.
+    """
+    if not text:
+        return None
+    lowered = text.lower()
+
+    # "i-iii", "hlm iv", "halaman ii-iv" use the printed front-matter labels.
+    roman = re.search(
+        r"(?:hlm\.?|halaman|page|hal)?\s*\b([ivxlcdm]{1,6})\b\s*"
+        r"(?:(?:-|–|—|to|sampai|s/d|sd|hingga)\s*\b([ivxlcdm]{1,6})\b)?",
+        lowered,
+    )
+    # Only trust the roman match when no arabic pair applies, and when the token
+    # actually parses as a numeral (guards against words like "civ").
+    arabic_pair = re.search(r"(\d{1,4})\s*(?:-|–|—|to|sampai|s/d|sd|hingga)\s*(\d{1,4})", lowered)
+    if roman and not arabic_pair:
+        first = _roman_to_int(roman.group(1))
+        last = _roman_to_int(roman.group(2)) if roman.group(2) else first
+        if first and last:
+            return first, last
+
+    if arabic_pair:
+        return int(arabic_pair.group(1)), int(arabic_pair.group(2))
+
+    # "hlm 4" / "halaman 12" / "page 3"
+    single = re.search(r"(?:hlm\.?|halaman|page|hal)\s*(\d{1,4})", lowered)
+    if single:
+        n = int(single.group(1))
+        return n, n
+
+    # A bare number is only a range if the whole message is basically that.
+    bare = re.fullmatch(r"\s*(?:hlm\.?|halaman|page)?\s*(\d{1,4})\s*", lowered)
+    if bare:
+        n = int(bare.group(1))
+        return n, n
+    return None
+
+
+_ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _roman_to_int(text: str) -> int:
+    total, prev = 0, 0
+    for ch in reversed(text.lower()):
+        value = _ROMAN_VALUES.get(ch, 0)
+        if value < prev:
+            total -= value
+        else:
+            total += value
+            prev = value
+    return total
+
+
+def _resolve_range(spec: tuple[int, int], pages: list[Page]) -> tuple[int, int]:
+    """Turn a user/page-label range into 0-based (start, end) indices.
+
+    Printed labels win, so "hlm 1-15" means what the book says rather than the
+    15th sheet of the PDF. Labels may be arabic, roman, or a mix (roman front
+    matter then arabic body), so each label is parsed on its own instead of
+    requiring the whole document to be uniformly numeric.
+    """
+    first, last = spec
+    if first > last:
+        first, last = last, first
+
+    label_numbers = [_label_number(p.label) for p in pages]
+    if pages and all(n is not None for n in label_numbers):
+        idx = [
+            i for i, n in enumerate(label_numbers)
+            if n is not None and first <= n <= last
+        ]
+        if idx:
+            return min(idx), max(idx)
+        nums = [n for n in label_numbers if n is not None]
+        raise PDFError(
+            f"Rentang halaman {first}–{last} di luar dokumen ini "
+            f"(halaman {min(nums)}–{max(nums)})."
+        )
+
+    total = len(pages)
+    if first < 1 or last > total or first > total:
+        raise PDFError(
+            f"Rentang halaman {first}–{last} di luar dokumen ini "
+            f"(dokumen punya {total} halaman)."
+        )
+    return first - 1, last - 1
+
+
+def _label_number(label: str) -> int | None:
+    """Parse a printed page label as a number: "12" -> 12, "iv" -> 4."""
+    text = (label or "").strip().lower()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if all(ch in _ROMAN_VALUES for ch in text) and len(text) <= 6:
+        return _roman_to_int(text) or None
+    # "hlm PDF ke-7" style fallback labels.
+    tail = re.search(r"(\d+)\s*$", text)
+    return int(tail.group(1)) if tail else None
+
+
+# --------------------------------------------------------------------------- #
+# Ollama (FR-12)
+# --------------------------------------------------------------------------- #
+
+SYSTEM_PROMPT = (
+    "Kamu penulis materi belajar untuk pelajar Indonesia. "
+    "Kamu hanya bekerja dari teks yang diberikan, tidak menambah fakta luar. "
+    "Jawab dalam bahasa Indonesia yang jelas dan ringkas, tanpa basa-basi."
+)
+
+QUESTION_SYSTEM = (
+    "Kamu menyusun soal pilihan ganda dari satu halaman materi. "
+    "Balas HANYA dengan objek JSON, tanpa penjelasan di luar JSON, tanpa markdown."
+)
+
+
+def _question_prompt(chunk: Chunk, feedback: str = "") -> str:
+    retry = f"\n\nPerbaikan yang wajib dilakukan: {feedback}" if feedback else ""
+    return (
+        "Buat SATU soal pilihan ganda dari teks di bawah.\n"
+        'Format: {"question": str, "options": [4 string], "answer_index": int 0-3, '
+        '"explanation": str, "source_quote": str}\n\n'
+        "Aturan:\n"
+        "- source_quote HARUS disalin persis dari teks, minimal satu kalimat utuh.\n"
+        "- Tepat satu opsi benar, tiga opsi salah tapi masuk akal.\n"
+        "- Jawaban benar harus bisa dibuktikan dari source_quote saja.\n"
+        "- Teks opsi pengecoh tidak boleh berupa kutipan dari teks di atas.\n\n"
+        f"TEKS (halaman {chunk.label}):\n{chunk.source_quote_pool}"
+        f"{retry}"
+    )
+
+
+class _OllamaClient:
+    """Small async client. Every call sets num_ctx explicitly (FR-12)."""
+
+    def __init__(self, base_url: str, model: str, num_ctx: int, timeout: float = 300.0):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.num_ctx = num_ctx
+        self.timeout = timeout
+        self.stats: list[dict] = []
+
+    async def chat(
+        self,
+        messages: list[dict],
+        temperature: float = 0.2,
+        num_predict: int = 700,
+        json_mode: bool = False,
+    ) -> str:
+        import aiohttp
+
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "stream": False,
+            "think": False,  # FR-12: non-thinking
+            "options": {
+                "num_ctx": self.num_ctx,
+                "temperature": temperature,
+                "num_predict": num_predict,
+                "top_p": 0.9,
+            },
+        }
+        if json_mode:
+            payload["format"] = "json"
+
+        started = time.perf_counter()
+        timeout = aiohttp.ClientTimeout(total=self.timeout)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(f"{self.base_url}/api/chat", json=payload) as resp:
+                body = await resp.text()
+                if resp.status != 200:
+                    raise RuntimeError(f"Ollama {resp.status}: {body[:300]}")
+                data = json.loads(body)
+
+        elapsed = time.perf_counter() - started
+        self.stats.append({
+            "elapsed_s": round(elapsed, 2),
+            "prompt_tokens": data.get("prompt_eval_count"),
+            "output_tokens": data.get("eval_count"),
+            "tokens_per_s": round(
+                (data.get("eval_count") or 0)
+                / max((data.get("eval_duration") or 1) / 1e9, 1e-6),
+                1,
+            ),
+        })
+        return (data.get("message") or {}).get("content", "")
+
+
+# --------------------------------------------------------------------------- #
+# Cache and session state (FR-07, FR-11)
+# --------------------------------------------------------------------------- #
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _cache_dir(root: str | None = None) -> Path:
+    if root:
+        path = Path(root)
+    else:
+        base = os.environ.get("LOCALLEARN_HOME") or (Path.home() / ".locallearn")
+        path = Path(base) / "cache"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _cache_key(file_hash: str, mode: str, extra: str = "") -> str:
+    return hashlib.sha256(f"{file_hash}|{mode}|{extra}".encode()).hexdigest()[:32]
+
+
+def _cache_get(root: str | None, key: str):
+    path = _cache_dir(root) / f"{key}.json"
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
+def _cache_put(root: str | None, key: str, value) -> None:
+    path = _cache_dir(root) / f"{key}.json"
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _session_path(root: str | None, chat_id: str) -> Path:
+    base = _cache_dir(root).parent / "sessions"
+    base.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", chat_id or "anonymous")
+    return base / f"{safe}.json"
+
+
+def _session_load(root: str | None, chat_id: str) -> dict:
+    path = _session_path(root, chat_id)
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def _session_save(root: str | None, chat_id: str, state: dict) -> None:
+    _session_path(root, chat_id).write_text(
+        json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# The Pipe
+# --------------------------------------------------------------------------- #
+
+class Pipe:
+    class Valves(BaseModel):
+        OLLAMA_BASE_URL: str = Field(default="http://localhost:11434")
+        MODEL: str = Field(default="qwen3:4b-instruct-2507-q4_K_M")
+        NUM_CTX: int = Field(default=4096, description="Context window per call (FR-12)")
+        CACHE_DIR: str = Field(default="", description="Empty = ~/.locallearn")
+        SHOW_PROGRESS: bool = Field(default=True, description="Stream progress notes")
+        DEBUG: bool = Field(default=False)
+
+    def __init__(self) -> None:
+        self.valves = self.Valves()
+        self.type = "pipe"
+        self.id = "locallearn"
+        self.name = "LocalLearn"
+
+    # FR-13: the two modes appear as separate models in the picker.
+    # Open WebUI prepends the function name to every sub-model, so keep these
+    # short — the picker already shows "LocalLearn" in front.
+    def pipes(self) -> list[dict]:
+        return [
+            {"id": "ringkasan", "name": "Ringkasan Bertahap"},
+            {"id": "kuis", "name": "Kuis & Active Recall"},
+        ]
+
+    async def pipe(
+        self,
+        body: dict,
+        __files__: list | None = None,
+        __metadata__: dict | None = None,
+        __chat_id__: str | None = None,
+        __event_emitter__=None,
+        __task__: str | None = None,
+    ):
+        mode = (body.get("model") or "").split(".", 1)[-1] or "ringkasan"
+        metadata = __metadata__ or {}
+
+        # Open WebUI calls every pipe for its own background tasks (title, tags,
+        # query generation, follow-ups). Those are not learner requests: answering
+        # them would burn a full quiz run per message and, worse, their prompt
+        # text ("generate 1-3 queries") parses as a page range and hijacks the
+        # session state. Hand them back empty.
+        task = metadata.get("task") or __task__
+        if task:
+            return ""
+
+        prompt = _last_user_message(body, metadata)
+        files = __files__ or metadata.get("files") or []
+        chat_id = __chat_id__ or metadata.get("chat_id") or "anonymous"
+        if self.valves.DEBUG:
+            _trace({
+                "mode": mode,
+                "prompt": prompt,
+                "chat_id": __chat_id__,
+                "meta_chat_id": metadata.get("chat_id"),
+                "task": metadata.get("task"),
+                "n_files": len(files),
+            })
+
+        try:
+            pdf_path, pages, file_hash = self._open_pdf(files)
+        except PDFError as exc:
+            return str(exc)
+
+        # Without a chat id (plain API call, or Open WebUI not sending one) fall
+        # back per-document instead of one shared "anonymous" bucket, which would
+        # leak a page range from one PDF's session into another's.
+        if chat_id in ("", "anonymous", "None"):
+            chat_id = f"file-{file_hash[:12]}"
+
+        client = _OllamaClient(self.valves.OLLAMA_BASE_URL, self.valves.MODEL, self.valves.NUM_CTX)
+
+        # A PDFError raised by the modes is a message for the learner, not a
+        # crash: Open WebUI turns an escaping exception into a generic error.
+        try:
+            if mode in ("ringkasan", "summary"):
+                return await self._mode_summary(prompt, pages, file_hash, chat_id, client)
+            if mode in ("kuis", "quiz"):
+                return await self._mode_quiz(prompt, pages, file_hash, chat_id, client)
+        except PDFError as exc:
+            return str(exc)
+        return "Mode tidak dikenal. Pilih Ringkasan atau Kuis dari daftar model."
+
+    # -- PDF in ------------------------------------------------------------
+    def _open_pdf(self, files: list) -> tuple[Path, list[Page], str]:
+        pdf_items = [
+            f for f in files
+            if (f.get("type") in (None, "file"))
+            and (
+                str((f.get("file") or {}).get("filename") or f.get("name") or "")
+                .lower().endswith(".pdf")
+                or str(((f.get("file") or {}).get("meta") or {}).get("content_type", "")) == "application/pdf"
+            )
+        ]
+        if not pdf_items:
+            # Distinguish "you attached the wrong thing" from "you attached nothing".
+            if files:
+                raise PDFError("Format file tidak didukung. Gunakan PDF.")
+            raise PDFError("Unggah dulu file PDF-nya, lalu kirim pesan lagi.")
+
+        item = pdf_items[-1]
+        inner = item.get("file") or {}
+        raw_path = inner.get("path") or item.get("path")
+        if not raw_path or not Path(raw_path).exists():
+            raise PDFError(
+                "File PDF-nya tidak bisa dibuka dari server. Coba unggah ulang."
+            )
+
+        path = Path(raw_path)
+        pages = _usable_pages(_extract_pages(path))
+        if not _body_pages(pages):
+            raise PDFError(
+                "Tidak ada halaman berisi teks yang bisa dipelajari di PDF ini. "
+                "Kalau ini hasil scan, OCR belum didukung."
+            )
+        return path, pages, _sha256_file(path)
+
+    # -- Mode 1: staged summary (FR-06, FR-07) -----------------------------
+    async def _mode_summary(
+        self, prompt: str, pages: list[Page], file_hash: str, chat_id: str, client: _OllamaClient
+    ) -> str:
+        spec = parse_page_range(prompt, pages)
+        if spec is None:
+            first, last = _default_range(pages)
+        else:
+            first, last = _resolve_range(spec, pages)
+
+        selected = [p for p in pages if first <= p.number <= last]
+        if not _body_pages(selected):
+            raise_ = (
+                f"Rentang {selected[0].label}–{selected[-1].label} tidak berisi teks materi "
+                "yang bisa diringkas (mungkin daftar isi atau halaman kosong)."
+            )
+            return raise_
+
+        key = _cache_key(file_hash, "summary", f"{selected[0].label}:{selected[-1].label}")
+        cached = _cache_get(self.valves.CACHE_DIR, key)
+        if cached:
+            return _render_summary(cached, cached=True)
+
+        chunks = _summary_chunks(selected)
+        partials: list[str] = []
+        for i, chunk in enumerate(chunks, 1):
+            messages = [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": (
+                    f"Ringkas halaman {chunk.label} ini dalam 3-5 poin inti. "
+                    "Sertakan istilah penting beserta arti singkatnya. "
+                    "Jangan menambah fakta di luar teks.\n\n"
+                    f"{chunk.source_quote_pool}"
+                )},
+            ]
+            partials.append(f"### Halaman {chunk.label}\n" + await client.chat(messages, num_predict=600))
+
+        merged_messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": (
+                "Gabungkan ringkasan per halaman berikut menjadi satu ringkasan belajar "
+                "dengan format PERSIS seperti ini:\n\n"
+                "## Peta Konsep\n(2-4 kalimat yang menghubungkan konsep utama)\n\n"
+                "## Poin Inti\n(daftar bernomor, maksimal 10)\n\n"
+                "## Daftar Istilah\n(daftar `istilah — arti singkat`, maksimal 10)\n\n"
+                "Jangan menambah fakta baru.\n\n" + "\n\n".join(partials)
+            )},
+        ]
+        merged = await client.chat(merged_messages, num_predict=900)
+
+        payload = {
+            "range": f"{selected[0].label}–{selected[-1].label}",
+            "body": merged,
+            "pages": [p.label for p in _body_pages(selected)],
+            "stats": client.stats,
+        }
+        _cache_put(self.valves.CACHE_DIR, key, payload)
+        return _render_summary(payload, cached=False)
+
+    # -- Mode 2: quiz / active recall (FR-08..FR-11) -----------------------
+    async def _mode_quiz(
+        self, prompt: str, pages: list[Page], file_hash: str, chat_id: str, client: _OllamaClient
+    ) -> str:
+        wants_recall = _wants_recall(prompt)
+        spec = parse_page_range(prompt, pages)
+        state = _session_load(self.valves.CACHE_DIR, chat_id)
+
+        # A follow-up like "lanjut" carries no range. Keep studying the range the
+        # session already chose instead of silently jumping to the whole book.
+        if spec:
+            first, last = _resolve_range(spec, pages)
+            explicit_range = True
+        elif state.get("file") == file_hash and state.get("range"):
+            first, last = state["range"]
+            explicit_range = False
+        else:
+            first, last = 0, len(pages) - 1
+            explicit_range = False
+
+        selected = [p for p in pages if first <= p.number <= last]
+
+        session_key = f"{file_hash[:12]}:{first}-{last}:{'recall' if wants_recall else 'mc'}"
+        if state.get("key") != session_key:
+            state = {"key": session_key, "file": file_hash, "range": [first, last],
+                     "questions": [], "index": 0, "answers": [], "built": False}
+            _session_save(self.valves.CACHE_DIR, chat_id, state)
+
+        cache_key = _cache_key(file_hash, "quiz-recall" if wants_recall else "quiz", f"{first}-{last}")
+        if not state.get("built"):
+            cached = _cache_get(self.valves.CACHE_DIR, cache_key)
+            if cached and cached.get("questions"):
+                state["questions"] = cached["questions"]
+                state["built"] = True
+                state["dropped"] = cached.get("dropped", 0)
+            else:
+                questions, dropped, report = await self._build_questions(selected, client)
+                if not questions:
+                    return (
+                        "Gagal menyusun soal yang lolos verifikasi dari bagian ini. "
+                        f"Percobaan yang gagal: {report or 'semua chunk'}.\n"
+                        "Coba rentang halaman lain yang isinya lebih padat."
+                    )
+                state["questions"] = [q.as_dict() for q in questions]
+                state["dropped"] = dropped
+                state["built"] = True
+                _cache_put(self.valves.CACHE_DIR, cache_key,
+                           {"questions": state["questions"], "dropped": dropped})
+                _session_save(self.valves.CACHE_DIR, chat_id, state)
+
+        # Once the set is built, a short reply is either an answer letter or a
+        # request to continue. The key lives here, never in the model.
+        if state.get("built") and (letter := _answer_letter(prompt)):
+            return self._grade(state, letter, chat_id)
+
+        if state.get("built") and wants_recall and _wants_reference(prompt):
+            return self._reveal_reference(state, chat_id)
+
+        return self._render_question(state, wants_recall, len(_question_chunks(selected)))
+
+    def _reveal_reference(self, state: dict, chat_id: str) -> str:
+        """FR-10: show the reference answer for self-assessment, never a score."""
+        questions = state.get("questions") or []
+        index = min(state.get("index", 0), len(questions) - 1)
+        question = questions[index]
+
+        lines = [
+            f"**Jawaban referensi** · soal {index + 1}/{len(questions)}",
+            "",
+            question["options"][question["answer_index"]],
+            "",
+            f"**Penjelasan:** {question['explanation']}",
+            "",
+            f"> \"{question['source_quote']}\"",
+            f"> — {question['page_label']}",
+            "",
+            "Bandingkan dengan jawabanmu sendiri, lalu nilai: **benar**, "
+            "**sebagian**, atau **salah**. Ketik **lanjut** untuk soal berikutnya.",
+        ]
+        state["index"] = min(index + 1, len(questions))
+        _session_save(self.valves.CACHE_DIR, chat_id, state)
+        return "\n".join(lines)
+
+    # -- answering (FR-08): code holds the key, the model never grades -------
+    def _grade(self, state: dict, letter: str, chat_id: str) -> str:
+        questions = state.get("questions") or []
+        index = min(state.get("index", 0), len(questions) - 1)
+        question = questions[index]
+
+        choice = "ABCD".find(letter.upper())
+        correct = choice == question["answer_index"]
+        key_line = (
+            f"{chr(65 + question['answer_index'])}. "
+            f"{question['options'][question['answer_index']]}"
+        )
+        verdict = "✅ Benar." if correct else f"❌ Salah — kuncinya **{key_line}**"
+
+        state.setdefault("answers", []).append(
+            {"q": index, "choice": choice, "correct": correct}
+        )
+        right = sum(1 for a in state["answers"] if a["correct"])
+        total = len(state["answers"])
+        state["index"] = min(index + 1, len(questions))
+        _session_save(self.valves.CACHE_DIR, chat_id, state)
+
+        lines = [
+            verdict,
+            "",
+            f"**Kenapa:** {question['explanation']}",
+            "",
+            f"> \"{question['source_quote']}\"",
+            f"> — {question['page_label']}",
+            "",
+        ]
+        if index + 1 < len(questions):
+            lines.append(f"Skor sementara **{right}/{total}**. Ketik **lanjut** untuk soal berikutnya.")
+        else:
+            lines.append(f"Sesi selesai. Skor akhir **{right}/{total}**.")
+        return "\n".join(lines)
+
+    async def _build_questions(self, pages: list[Page], client: _OllamaClient):
+        chunks = _question_chunks(pages)[:MAX_QUESTIONS]
+        built: list[Question] = []
+        report: list[str] = []
+        dropped = 0
+
+        for i, chunk in enumerate(chunks, 1):
+            feedback = ""
+            question = None
+            for attempt in range(1, MAX_QUESTION_ATTEMPTS + 1):
+                raw = await client.chat(
+                    [
+                        {"role": "system", "content": QUESTION_SYSTEM},
+                        {"role": "user", "content": _question_prompt(chunk, feedback)},
+                    ],
+                    temperature=0.3 if attempt == 1 else 0.1,
+                    num_predict=600,
+                    json_mode=True,
+                )
+                question, problems = validate_question(raw, chunk)
+                if question:
+                    question.attempts = attempt
+                    break
+                report.append(f"{chunk.label}#{attempt}: {','.join(problems)}")
+                feedback = _feedback_for(problems)
+            if question:
+                built.append(question)
+            else:
+                dropped += 1
+
+        return built, dropped, "; ".join(report)
+
+    def _render_question(self, state: dict, recall: bool, available_chunks: int) -> str:
+        questions = state.get("questions") or []
+        index = min(state.get("index", 0), max(len(questions) - 1, 0))
+        total = len(questions)
+        note = ""
+        if available_chunks < MAX_QUESTIONS:
+            note = (
+                f"\n> Catatan: hanya ada {available_chunks} halaman bersih di rentang ini, "
+                f"jadi soalnya {total}, bukan {MAX_QUESTIONS}.\n"
+            )
+        if state.get("dropped"):
+            note += f"> {state['dropped']} halaman dilewati karena soalnya tidak lolos verifikasi.\n"
+
+        if not questions:
+            return "Belum ada soal di sesi ini."
+
+        # Every question already graded: say so instead of repeating the last one.
+        if index >= total:
+            right = sum(1 for a in state.get("answers") or [] if a["correct"])
+            return (
+                f"Sesi kuis selesai. Skor akhir **{right}/{total}**.\n\n"
+                "Minta rentang halaman lain kalau mau kuis baru."
+            )
+
+        q = questions[index]
+        head = f"**Soal {index + 1}/{total}** · sumber {q['page_label']}\n{note}\n"
+
+        if recall:
+            state["index"] = index
+            return (
+                head
+                + f"{q['question']}\n\n"
+                + "Tulis jawabanmu, lalu minta **jawaban referensi** untuk membandingkan."
+            )
+
+        lines = [head, q["question"], ""]
+        for i, opt in enumerate(q["options"]):
+            lines.append(f"{chr(65 + i)}. {opt}")
+        lines.append("\nJawab dengan hurufnya (A/B/C/D). Kunci tidak dikirim ke model — "
+                     "penilaian dilakukan oleh kode.")
+        return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- #
+# Rendering helpers
+# --------------------------------------------------------------------------- #
+
+def _last_user_message(body: dict, metadata: dict | None = None) -> str:
+    """The user's own words, before Open WebUI wraps them in citations.
+
+    `__metadata__["user_prompt"]` is captured before the source-citation wrap,
+    so it is clean. Falling back to the last message body would include the
+    injected <context> block, whose numbers break page-range parsing.
+    """
+    if metadata:
+        clean = (metadata.get("user_prompt") or "").strip()
+        if clean:
+            return clean
+
+    for message in reversed(body.get("messages") or []):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return _strip_injected_context(content)
+        if isinstance(content, list):
+            return " ".join(
+                part.get("text", "") for part in content if isinstance(part, dict)
+            )
+    return ""
+
+
+def _strip_injected_context(text: str) -> str:
+    """Recover the user's own words from Open WebUI's wrapped prompt.
+
+    The shape is: instructions + `<context>`+document+`</context>` + the actual
+    user message. The user message is what follows the last `</context>`;
+    scanning forward for the first capitals would swallow it, because the
+    message itself often starts in lowercase ("ringkas hlm 3-7").
+    """
+    if "<context>" not in text:
+        return text.strip()
+    tail = text.rsplit("</context>", 1)[-1]
+    tail = re.sub(r"</?source[^>]*>", " ", tail, flags=re.I)
+    return re.sub(r"\s+", " ", tail).strip()
+
+
+def _wants_recall(prompt: str) -> bool:
+    return bool(re.search(r"recall|aktif|uraian|esai|jawab sendiri|referensi", prompt or "", re.I))
+
+
+def _trace(payload: dict) -> None:
+    """Append one JSON line per Pipe call, for debugging session/file wiring."""
+    try:
+        path = _cache_dir(None).parent / "trace.jsonl"
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _wants_reference(prompt: str) -> bool:
+    return bool(re.search(
+        r"referensi|jawaban|kunci|pembahasan|bandingkan|nilai", prompt or "", re.I
+    ))
+
+
+def _answer_letter(prompt: str) -> str:
+    '''"B", "b.", "jawabannya B" -> "B". Anything else -> "".'''
+    text = (prompt or "").strip()
+    if not text or len(text) > 40:
+        return ""
+    match = re.fullmatch(r"(?:jawaban(?:nya)?\s*[:\-]?\s*)?([A-Da-d])\.?", text)
+    return match.group(1).upper() if match else ""
+
+
+def _default_range(pages: list[Page]) -> tuple[int, int]:
+    body = _body_pages(pages)
+    return body[0].number, body[min(SUMMARY_GROUP_PAGES - 1, len(body) - 1)].number
+
+
+def _feedback_for(problems: list[str]) -> str:
+    hints = {
+        "json_invalid": "balas hanya JSON valid",
+        "options_not_four": "isi options dengan tepat 4 string",
+        "quote_not_in_chunk": "salin source_quote persis dari teks, jangan diparafrase",
+        "key_not_in_quote": "pastikan jawaban benar benar-benar muncul di source_quote",
+        "distractor_in_quote": "buat pengecoh dengan kata-kata yang tidak ada di teks",
+    }
+    picked = [hints.get(p.split(":")[0]) for p in problems]
+    return "; ".join(h for h in picked if h)
+
+
+def _render_summary(payload: dict, cached: bool) -> str:
+    stats = payload.get("stats") or []
+    note = "\n\n> Diambil dari cache — tidak ada panggilan model." if cached else (
+        f"\n\n> {len(stats)} panggilan model, total {sum(s['elapsed_s'] for s in stats):.1f} s."
+        if stats else ""
+    )
+    return f"# Ringkasan {payload['range']}\n\n{payload['body']}{note}"

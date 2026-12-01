@@ -1,0 +1,6 @@
+.venv/
+.owui-data/
+__pycache__/
+*.pyc
+spike/artifacts/
+spike/fixtures/

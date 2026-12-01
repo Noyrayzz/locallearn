@@ -1,0 +1,203 @@
+# LocalLearn
+
+Asisten belajar offline untuk laptop 8 GB tanpa GPU. Ubah PDF materi jadi
+ringkasan per bab dan kuis latihan, dengan nomor halaman dan kutipan yang
+ditempel oleh kode — bukan dikarang model.
+
+Berjalan di atas [Ollama](https://ollama.com) dan [Open WebUI](https://openwebui.com),
+tanpa fork. 100% offline setelah instalasi.
+
+---
+
+## Prasyarat
+
+| Komponen | Kebutuhan |
+| --- | --- |
+| OS | Windows 10/11, Ubuntu 22.04+, macOS 13+ |
+| RAM | 8 GB (6.5 GB dipakai saat inferensi) |
+| Disk | ~7 GB (model 2.5 GB + Open WebUI + PyTorch CPU) |
+| GPU | Tidak perlu. CPU-only. |
+| Internet | Hanya saat instalasi (unduh model + paket) |
+| Python | 3.12 — dipasang otomatis oleh `uv` |
+
+---
+
+## Instalasi
+
+### Windows
+
+```bat
+git clone <repo> locallearn
+cd locallearn
+scripts\install-windows.bat
+```
+
+### Linux / macOS
+
+```bash
+git clone <repo> locallearn
+cd locallearn
+bash scripts/install-linux-mac.sh
+```
+
+Keduanya melakukan hal yang sama: pasang Ollama, unduh Qwen3 4B, buat venv
+Python 3.12, pasang PyTorch CPU-only, pasang Open WebUI versi yang di-pin,
+lalu daftarkan Pipe-nya. Waktu: 30–60 menit, kebanyakan untuk unduh model.
+
+Setelah selesai:
+
+```bash
+# Windows
+scripts\run-windows.bat
+# Linux / macOS
+bash scripts/run-linux-mac.sh
+```
+
+Buka <http://localhost:8080>. Akun admin pertama: `admin@locallearn.local` /
+`locallearn` — **ganti sandinya** di Settings > Account.
+
+---
+
+## Penggunaan
+
+1. Pilih model **LocalLearn · Ringkasan Bertahap** atau **LocalLearn · Kuis &
+   Active Recall** di pemilih model.
+2. Unggah PDF berteks (bukan hasil scan).
+3. Kirim pesan berisi rentang halaman.
+
+### Ringkasan Bertahap
+
+```
+ringkas hlm 4-15
+```
+
+Menghasilkan tiga bagian: **Peta Konsep**, **Poin Inti**, **Daftar Istilah**.
+Halaman diringkas per 3 halaman lalu digabung, dengan progres per langkah.
+Hasilnya di-cache — permintaan yang sama tidak memanggil model lagi.
+
+### Kuis & Active Recall
+
+```
+buat soal hlm 4-8
+```
+
+Maksimal 5 soal, satu per satu, satu soal per halaman bersih. Jawab dengan
+`A` / `B` / `C` / `D`. Kunci, penjelasan, kutipan, dan halaman sumber
+ditampilkan setelah menjawab.
+
+Untuk Active Recall, tulis `recall hlm 4-6`. Soal tanpa pilihan ganda; setelah
+kamu menjawab, ketik `jawaban referensi` untuk melihat jawaban acuan dan
+kutipannya, lalu nilai sendiri. Model tidak pernah menilai jawabanmu.
+
+### Perintah lain
+
+| Perintah | Arti |
+| --- | --- |
+| `lanjut` | Soal berikutnya |
+| `jawaban referensi` | Tampilkan acuan (mode recall) |
+| `ringkas hlm i-iii` | Rentang memakai label romawi juga bisa |
+
+---
+
+## Batasan yang disengaja
+
+- **PDF saja.** DOCX/PPTX dan OCR belum ada; PDF hasil scan ditolak dengan pesan jelas.
+- **Tanpa RAG.** Teks diekstrak per halaman dengan `pymupdf` supaya batas halaman
+  tidak hilang. Embedding dinonaktifkan.
+- **Satu pengguna.** Tidak ada riwayat antar-sesi, multi-user, atau cloud.
+- **Tanpa GPU.** Model digerakkan di CPU.
+
+---
+
+## Troubleshooting
+
+**Server mati saat start dengan `FileNotFoundError: '/tmp\\open-webui-...'`.**
+Open WebUI 0.13.5 hardcode `/tmp` di `utils/machines/managed.py`, yang tidak ada
+di Windows. Skrip `run` sudah menangani ini dengan menyetel `TMPDIR`. Kalau kamu
+menjalankan `open-webui serve` manual, set dulu:
+
+```bat
+set TMPDIR=%TEMP%
+```
+
+**Pipe gagal dipasang: `Error creating function`.**
+Frontmatter `requirements:` dipasang lewat `python -m pip`. Venv yang dibuat `uv`
+tidak menyertakan pip, jadi langkah itu gagal dan function ditolak. Perbaikannya
+sudah ada di installer (`uv pip install pip`). Kalau manual:
+
+```bash
+uv pip install --python .venv/Scripts/python.exe pip
+```
+
+**Model lambat atau mesin nge-lag.**
+Turunkan `NUM_CTX` di Admin Panel > Functions > LocalLearn > Valves (4096 → 3072),
+atau pakai rentang halaman yang lebih pendek. RAM puncak terukur ~3.2 GB untuk
+model saja; Open WebUI menambah ~0.5–1 GB.
+
+**"Format file tidak didukung. Gunakan PDF."**
+File yang diunggah bukan PDF. Hanya PDF berteks yang didukung.
+
+**"PDF ini tampaknya hasil scan..."**
+Tidak ada layer teks. Jalankan OCR dulu (mis. `ocrmypdf`), lalu unggah hasilnya.
+
+**Model tidak muncul di pemilih.**
+Cek Admin Panel > Functions: Pipe harus **Active**. Lalu refresh halaman.
+
+---
+
+## Berkontribusi
+
+Struktur repo:
+
+```text
+locallearn/
+├── functions/
+│   └── pdf_study_pipe.py     # seluruh logika: ekstraksi, filter, ringkasan, kuis
+├── scripts/
+│   ├── install-windows.bat
+│   ├── install-linux-mac.sh
+│   ├── run-windows.bat
+│   ├── run-linux-mac.sh
+│   └── install_pipe.py       # daftarkan Pipe ke Open WebUI + verifikasi
+├── spike/
+│   ├── make_fixtures.py      # PDF uji (berteks, scan, label romawi)
+│   ├── benchmark_pdf.py      # ukur kualitas + latensi + RAM
+│   ├── smoke_test.py         # uji end-to-end di server hidup
+│   ├── test_edge_cases.py    # scan, label romawi, recall
+│   ├── test_owui_upload.py   # probe kontrak upload Open WebUI
+│   └── run_all.py            # gerbang rilis
+└── README.md
+```
+
+### Menambah mode baru
+
+1. Tambahkan entri di `Pipe.pipes()`:
+   ```python
+   {"id": "istilah", "name": "Kartu Istilah"}
+   ```
+2. Tangani `mode` di `Pipe.pipe()`:
+   ```python
+   if mode == "istilah":
+       return await self._mode_glossary(prompt, pages, file_hash, chat_id, client)
+   ```
+3. Tulis `_mode_glossary`. **Aturan keras:** nomor halaman dan kutipan selalu
+   berasal dari `_extract_pages()`, tidak pernah dari output model. Kalau butuh
+   validasi teks, pakai `_quote_matches()`.
+4. Kalau mode menghasilkan soal, lewatkan `validate_question()` sebelum
+   ditampilkan.
+
+### Menjalankan uji
+
+```bash
+.venv/Scripts/python.exe spike/run_all.py     # semua
+.venv/Scripts/python.exe spike/benchmark_pdf.py
+```
+
+`run_all.py` adalah gerbang rilis (FR-14): fixtures → pasang Pipe → benchmark →
+smoke test → edge cases. Rilis hanya kalau semuanya lulus.
+
+---
+
+## Lisensi
+
+MIT.

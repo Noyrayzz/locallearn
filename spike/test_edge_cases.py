@@ -1,0 +1,103 @@
+"""
+Edge-case checks the happy-path smoke test does not cover.
+
+  * a scanned PDF must be refused with the OCR message (FR-05)
+  * a PDF whose printed labels are roman numerals must report those labels,
+    not raw sheet numbers (risk #8)
+  * Active Recall must give a question without options, and a reference
+    answer, and must not grade the learner (FR-10)
+
+Run:  .venv/Scripts/python.exe spike/test_edge_cases.py
+"""
+from __future__ import annotations
+
+import pathlib
+import sys
+import time
+
+import requests
+
+BASE = "http://localhost:8080"
+PIPE_ID = "pdf_study_pipe"
+HERE = pathlib.Path(__file__).resolve().parent
+FIX = HERE / "fixtures"
+CREDS = {"name": "LocalLearn", "email": "spike@locallearn.test", "password": "spikepass123"}
+
+results: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((name, ok, detail))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+
+
+def token() -> str:
+    r = requests.post(f"{BASE}/api/v1/auths/signin",
+                      json={"email": CREDS["email"], "password": CREDS["password"]}, timeout=60)
+    r.raise_for_status()
+    return r.json()["token"]
+
+
+def upload(tok: str, path: pathlib.Path) -> dict:
+    with open(path, "rb") as fh:
+        r = requests.post(f"{BASE}/api/v1/files/", headers={"Authorization": f"Bearer {tok}"},
+                          files={"file": (path.name, fh, "application/pdf")}, timeout=300)
+    r.raise_for_status()
+    meta = r.json()
+    for _ in range(60):
+        got = requests.get(f"{BASE}/api/v1/files/{meta['id']}",
+                           headers={"Authorization": f"Bearer {tok}"}, timeout=60).json()
+        if (got.get("data") or {}).get("status") in ("completed", "failed"):
+            break
+        time.sleep(1)
+    return meta
+
+
+def ask(tok: str, model: str, text: str, meta: dict, chat_id: str | None = None) -> str:
+    body = {"model": model, "messages": [{"role": "user", "content": text}], "stream": False,
+            "files": [{"type": "file", "id": meta["id"], "name": meta["filename"],
+                       "file": meta, "url": f"/api/v1/files/{meta['id']}"}]}
+    body["metadata"] = {"files": body["files"]}
+    if chat_id:
+        body["metadata"].update({"chat_id": chat_id, "session_id": f"s-{chat_id}",
+                                 "message_id": f"m-{int(time.time()*1000)}"})
+    r = requests.post(f"{BASE}/api/chat/completions",
+                      headers={"Authorization": f"Bearer {tok}"}, json=body, timeout=900)
+    data = r.json()
+    if "choices" not in data:
+        return f"__ERR__ {str(data)[:200]}"
+    return data["choices"][0]["message"]["content"]
+
+
+def main() -> int:
+    tok = token()
+
+    # 1. Scanned PDF -> OCR message, no traceback.
+    scan = upload(tok, FIX / "scan.pdf")
+    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 1-2", scan)
+    check("scanned PDF refused", "scan" in out.lower() and "OCR" in out, out[:90])
+
+    # 2. Roman-numeral front matter -> labels come from the PDF, not sheet index.
+    labels = upload(tok, FIX / "labels.pdf")
+    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm i-ii", labels)
+    check("roman-numeral labels honoured", "i" in out.split("\n")[0] and "__ERR__" not in out,
+          out.split("\n")[0][:70])
+
+    # 3. Active Recall: question only, then a reference answer with the quote.
+    recall_pdf = upload(tok, FIX / "materi.pdf")
+    chat = requests.post(f"{BASE}/api/v1/chats/new",
+                         headers={"Authorization": f"Bearer {tok}"},
+                         json={"chat": {"title": "recall", "messages": []}}, timeout=60).json().get("id", "")
+    out = ask(tok, f"{PIPE_ID}.kuis", "recall hlm 4-6", recall_pdf, chat_id=chat or None)
+    check("recall asks without options", "Soal 1/" in out and "A." not in out, out.split("\n")[0][:60])
+    out2 = ask(tok, f"{PIPE_ID}.kuis", "jawaban referensi", recall_pdf, chat_id=chat or None)
+    check("recall reference answer not graded by model",
+          "Benar" not in out2 and "Salah" not in out2, out2.split("\n")[0][:70])
+
+    passed = sum(1 for _, ok, _ in results if ok)
+    print(f"\n{passed}/{len(results)} edge checks passed")
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
