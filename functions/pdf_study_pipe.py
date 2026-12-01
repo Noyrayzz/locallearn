@@ -556,6 +556,67 @@ def _resolve_upload_path(raw: str, extra_roots: list[Path] | None = None) -> Pat
     return real
 
 
+_FORMAT_NAMES = {
+    ".docx": "dokumen Word (DOCX)",
+    ".doc": "dokumen Word lama (DOC)",
+    ".pptx": "presentasi PowerPoint (PPTX)",
+    ".ppt": "presentasi PowerPoint lama (PPT)",
+    ".xlsx": "spreadsheet Excel (XLSX)",
+    ".txt": "teks biasa (TXT)",
+    ".rtf": "dokumen RTF",
+    ".odt": "dokumen ODT",
+    ".epub": "buku digital EPUB",
+    ".md": "berkas Markdown",
+    ".jpg": "gambar JPG",
+    ".jpeg": "gambar JPEG",
+    ".png": "gambar PNG",
+}
+
+
+def _describe_attachments(files: list) -> str:
+    """Name what the user attached, so the error says what is wrong."""
+    seen: list[str] = []
+    for item in files[-3:]:
+        inner = item.get("file") or {}
+        name = str(inner.get("filename") or item.get("name") or "berkas")
+        ext = Path(name).suffix.lower()
+        seen.append(f"{name} — {_FORMAT_NAMES.get(ext, ext or 'jenis tidak dikenal')}")
+    return "; ".join(seen)
+
+
+def _coverage_note(selected: list[Page]) -> str:
+    """Say which pages were left out, instead of silently summarizing less."""
+    skipped = [p for p in selected if p.kind != "body"]
+    if not skipped or not selected:
+        return ""
+    reasons = {"blank": "tanpa teks", "toc": "daftar isi", "references": "daftar pustaka"}
+    listed = ", ".join(
+        f"hlm {_safe_inline(p.label, 40)} ({reasons.get(p.kind, p.kind)})" for p in skipped[:6]
+    )
+    more = "" if len(skipped) <= 6 else f" dan {len(skipped) - 6} halaman lain"
+    share = len(skipped) / len(selected)
+    if share >= 0.5:
+        return (
+            f"> Sebagian besar rentang ini tidak bisa dibaca: {len(skipped)} dari "
+            f"{len(selected)} halaman dilewati — {listed}{more}. Kemungkinan hasil scan; "
+            "OCR belum didukung, jadi ringkasan ini hanya memakai halaman yang ada teksnya."
+        )
+    return (
+        f"> {len(skipped)} dari {len(selected)} halaman dilewati karena bukan teks materi "
+        f"({listed}{more})."
+    )
+
+
+def _source_line(pages: list[Page], selected: list[Page]) -> str:
+    """State how much of the file the answer is actually based on."""
+    used = len(_body_pages(selected))
+    return (
+        f"> Sumber: {used} halaman bertekst dari {len(pages)} halaman PDF"
+        f"{'' if selected is pages else ' (rentang yang diminta)'}. "
+        "Kalau materimu lebih panjang, unggah bagian lainnya juga."
+    )
+
+
 async def _require_file_owner(item: dict, user: dict | None, opened: Path) -> None:
     """Bind the attachment to a server-side record the caller may read.
 
@@ -774,15 +835,16 @@ def _resolve_range(spec: tuple[int, int], pages: list[Page]) -> tuple[int, int]:
             return min(idx), max(idx)
         nums = [n for n in label_numbers if n is not None]
         raise PDFError(
-            f"Rentang halaman {first}–{last} di luar dokumen ini "
-            f"(halaman {min(nums)}–{max(nums)})."
+            f"Rentang halaman {first}–{last} di luar dokumen ini: dokumen ini hanya "
+            f"{len(nums)} halaman (hlm {min(nums)}–{max(nums)}). Ketik "
+            f"\"ringkas hlm {min(nums)}-{max(nums)}\" untuk meringkas seluruhnya."
         )
 
     total = len(pages)
     if first < 1 or last > total or first > total:
         raise PDFError(
-            f"Rentang halaman {first}–{last} di luar dokumen ini "
-            f"(dokumen punya {total} halaman)."
+            f"Rentang halaman {first}–{last} di luar dokumen ini: dokumen ini hanya "
+            f"{total} halaman. Ketik \"ringkas hlm 1-{total}\" untuk meringkas seluruhnya."
         )
     return first - 1, last - 1
 
@@ -1086,7 +1148,14 @@ class Pipe:
         if not pdf_items:
             # Distinguish "you attached the wrong thing" from "you attached nothing".
             if files:
-                raise PDFError("Format file tidak didukung. Gunakan PDF.")
+                # FR-04 fixes the first sentence; the rest tells the learner
+                # what was actually detected and how to fix it.
+                raise PDFError(
+                    "Format file tidak didukung. Gunakan PDF. "
+                    f"Yang kamu lampirkan: {_describe_attachments(files)}. "
+                    "Buka berkasnya di aplikasinya, pilih Simpan sebagai / Cetak > "
+                    "Save as PDF, lalu unggah PDF-nya."
+                )
             raise PDFError("Unggah dulu file PDF-nya, lalu kirim pesan lagi.")
 
         item = pdf_items[-1]
@@ -1126,16 +1195,25 @@ class Pipe:
 
         selected = [p for p in pages if first <= p.number <= last]
         if not _body_pages(selected):
-            raise_ = (
-                f"Rentang {_safe_inline(selected[0].label, 80)}–{_safe_inline(selected[-1].label, 80)} tidak berisi teks materi "
-                "yang bisa diringkas (mungkin daftar isi atau halaman kosong)."
+            body = _body_pages(pages)
+            usable = (
+                f" Halaman yang ada materinya: {_safe_inline(body[0].label, 40)}–"
+                f"{_safe_inline(body[-1].label, 40)}."
+                if body else " Seluruh dokumen ini tidak punya teks materi."
             )
-            return raise_
+            note = _coverage_note(selected)
+            return (
+                f"Rentang {_safe_inline(selected[0].label, 80)}–"
+                f"{_safe_inline(selected[-1].label, 80)} tidak berisi teks materi "
+                f"(mungkin daftar isi atau halaman kosong).{usable}"
+                + (f"\n\n{note}" if note else "")
+            )
 
         key = _cache_key(file_hash, "summary", f"{selected[0].label}:{selected[-1].label}")
         cached = _cache_get(self.valves.CACHE_DIR, key)
         if cached:
-            return _render_summary(cached, cached=True)
+            return _render_summary(cached, cached=True, note=_coverage_note(selected),
+                                   source=_source_line(pages, selected))
 
         chunks = _summary_chunks(selected)
         if len(chunks) > MAX_SUMMARY_CHUNKS:
@@ -1181,7 +1259,8 @@ class Pipe:
             "stats": client.stats,
         }
         _cache_put(self.valves.CACHE_DIR, key, payload)
-        return _render_summary(payload, cached=False)
+        return _render_summary(payload, cached=False, note=_coverage_note(selected),
+                               source=_source_line(pages, selected))
 
     # -- Mode 2: quiz / active recall (FR-08..FR-11) -----------------------
     async def _mode_quiz(
@@ -1475,9 +1554,9 @@ def _feedback_for(problems: list[str]) -> str:
     return "; ".join(h for h in picked if h)
 
 
-def _render_summary(payload: dict, cached: bool) -> str:
+def _render_summary(payload: dict, cached: bool, note: str = "", source: str = "") -> str:
     stats = payload.get("stats") or []
-    note = "\n\n> Diambil dari cache — tidak ada panggilan model." if cached else (
+    stats_note = "\n\n> Diambil dari cache — tidak ada panggilan model." if cached else (
         f"\n\n> {len(stats)} panggilan model, total {sum(s['elapsed_s'] for s in stats):.1f} s."
         if stats else ""
     )
@@ -1485,5 +1564,8 @@ def _render_summary(payload: dict, cached: bool) -> str:
     # stay, but nothing in it may become a link, an image or HTML.
     return (
         f"# Ringkasan {_safe_inline(payload['range'], 120)}\n\n"
-        f"{_safe_block(payload['body'], 12000)}{note}"
+        f"{_safe_block(payload['body'], 12000)}"
+        + (f"\n\n{note}" if note else "")
+        + (f"\n\n{source}" if source else "")
+        + stats_note
     )

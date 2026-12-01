@@ -88,6 +88,13 @@ def ask(tok: str, model: str, text: str, meta: dict, chat_id: str | None = None)
 
 
 def main() -> int:
+    # Start from a clean slate: a leftover session would resume an old quiz and
+    # make these checks depend on whatever ran before.
+    home = pathlib.Path(os.environ.get("LOCALLEARN_HOME") or pathlib.Path.home() / ".locallearn")
+    for sub in ("sessions", "cache"):
+        for item in (home / sub).glob("*.json") if (home / sub).exists() else []:
+            item.unlink(missing_ok=True)
+
     tok = token()
 
     # 1. Scanned PDF -> OCR message, no traceback.
@@ -111,6 +118,24 @@ def main() -> int:
     out2 = ask(tok, f"{PIPE_ID}.kuis", "jawaban referensi", recall_pdf, chat_id=chat or None)
     check("recall reference answer not graded by model",
           "Benar" not in out2 and "Salah" not in out2, out2.split("\n")[0][:70])
+
+    # 4. A DOCX says which format it saw and how to fix it.
+    docx_meta = {"id": "fake-docx", "filename": "Kisi_Kisi Sejarah Indonesia XI.docx",
+                 "meta": {"content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}}
+    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 1-3", docx_meta)
+    check("DOCX rejected by name, with a way out",
+          "Word" in out and "PDF" in out and "Simpan" in out, out[:100])
+
+    # 5. A range past the end says how many pages there are and what to type.
+    short_pdf = upload(tok, FIX / "labels.pdf")
+    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 47-86", short_pdf)
+    check("out-of-range points at a range that works",
+          "di luar dokumen" in out and "ringkas hlm 1-" in out, out[:110])
+
+    # 6. A summary states how much of the file it stands on.
+    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 4-6", recall_pdf)
+    check("summary says how many pages it used",
+          "Sumber:" in out and "halaman bertekst" in out, out.split("\n")[-3][:80])
 
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"\n{passed}/{len(results)} edge checks passed")
