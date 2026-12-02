@@ -1244,12 +1244,29 @@ def _content_words(text: str) -> set[str]:
     return set(_words(text))
 
 
+# Spelling variants that mean the same thing to a learner. Without this,
+# "pilihan kategori project" scored as missing from a slide titled
+# "PILIHAN KATEGORI PROYEK" — and the pipe told the learner the material did
+# not cover their question.
+_CANONICAL = {
+    "project": "proyek", "system": "sistem", "digital": "digital",
+    "smart": "smart", "team": "tim", "data": "data", "file": "berkas",
+    "online": "daring", "offline": "luring", "design": "desain",
+    "energy": "energi", "waste": "sampah", "community": "komunitas",
+    "information": "informasi", "event": "acara", "registration": "pendaftaran",
+}
+
+
+def _canonical(words: set[str]) -> set[str]:
+    return {_CANONICAL.get(w, w) for w in words}
+
+
 def _topic_overlap(question: str, text: str) -> float:
     """Share of the question's content words that appear in the document."""
-    asked = _content_words(question)
+    asked = _canonical(_content_words(question))
     if not asked:
         return 1.0
-    have = _content_words(text)
+    have = _canonical(_content_words(text))
     return len(asked & have) / len(asked)
 
 
@@ -1661,6 +1678,25 @@ def _search_offer(question: str, pages: list[Page], selected: list[Page]) -> str
             f"hanya {len(_body_pages(selected))} dari {len(selected)} halaman yang ada teksnya"
         )
     if overlap < 0.34:
+        # Before blaming the material, check the rest of the document: the
+        # learner may simply be asking about a page outside this range. Saying
+        # "tidak ada di materi" when the slide is right there on page 12 is
+        # worse than useless.
+        chosen = {id(p) for p in selected}
+        elsewhere = [
+            (p, _topic_overlap(question, p.text))
+            for p in _body_pages(pages) if id(p) not in chosen
+        ]
+        best = [(p, score) for p, score in elsewhere if score >= 0.34]
+        best.sort(key=lambda item: item[1], reverse=True)
+        if best:
+            labels = ", ".join(_safe_inline(p.label, 30) for p, _ in best[:3])
+            first = best[0][0].label
+            return (
+                f"> Istilah itu ada di {labels}, di luar rentang yang tadi dibahas. "
+                f"Ketik **ringkas {_safe_inline(first, 30)}** kalau mau dibahas, "
+                "atau **cari di internet** untuk membahasnya dari sumber luar."
+            )
         reasons.append("pertanyaanmu memakai istilah yang tidak ada di materi ini")
     if not reasons:
         return ""

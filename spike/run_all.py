@@ -36,6 +36,7 @@ STEPS = [
     ("network guard", ["spike/test_ssrf.py"]),
     ("context window", ["spike/test_context.py"]),
     ("follow-up turns", ["spike/test_followup.py"]),
+    ("search offer", ["spike/test_offer.py"]),
     ("theme", ["spike/test_theme.py"]),
 ]
 
