@@ -50,6 +50,8 @@ def main() -> int:
           "tidak ada di materi" not in offer, offer[:90])
     check("the offer points at the page that actually has it",
           "hlm 12" in offer, offer[:90])
+    check("the suggested command reads naturally (no doubled 'hlm')",
+          "hlm hlm" not in offer and "ringkas hlm 12" in offer, offer[:90])
     check("the offer still lets the learner search the web",
           "cari di internet" in offer, offer[:90])
 
