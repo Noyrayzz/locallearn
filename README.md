@@ -6,6 +6,8 @@ ditempel oleh kode, bukan dikarang model**.
 
 Dibangun di atas [Ollama](https://ollama.com) + [Open WebUI](https://openwebui.com). Setelah instalasi, tidak ada satu pun permintaan yang keluar ke internet.
 
+**Repo:** <https://github.com/Noyrayzz/locallearn> · MIT · tanpa akun, tanpa cloud.
+
 ![MIT](https://img.shields.io/badge/lisensi-MIT-14776a)
 ![Python](https://img.shields.io/badge/Python-3.12-14776a)
 ![Offline](https://img.shields.io/badge/offline-100%25-14776a)
@@ -68,7 +70,7 @@ sumber. LocalLearn menempuh jalan lain:
 ## Instalasi
 
 ```bash
-git clone <url-repo> locallearn
+git clone https://github.com/Noyrayzz/locallearn.git
 cd locallearn
 ```
 
@@ -342,6 +344,22 @@ itu juga), atau pakai skrip `run` yang memasangnya otomatis.
 3. Soal baru wajib lewat `validate_question()` sebelum ditampilkan.
 4. Menambah mode = tambah entri di `Pipe.pipes()`, tangani di `Pipe.pipe()`, tulis
    `_mode_*`, dan tambahkan suite di `spike/`.
+
+### Konvensi commit
+
+Pakai [Conventional Commits](https://www.conventionalcommits.org/):
+
+| Prefiks | Untuk |
+| --- | --- |
+| `feat:` | kemampuan baru yang terlihat pengguna |
+| `fix:` | perbaikan bug |
+| `docs:` | README, komentar, dokumentasi |
+| `test:` | suite uji, fixture, gerbang rilis |
+| `refactor:` | ubah struktur tanpa ubah perilaku |
+| `perf:` | kecepatan atau RAM |
+| `chore:` | skrip, tema, dependensi, hal kecil |
+
+Contoh: `fix(quiz): tampilkan kunci saat jawaban benar`.
 
 ---
 
