@@ -77,9 +77,20 @@ def main() -> int:
     # 4. End-to-end: asking for a search works with no PDF attached at all.
     replies = {}
 
+    class _StubClientFactory:
+        """Stands in for the Ollama client so this check needs no model server."""
+
+        def __init__(self, *args, **kwargs):
+            self.stats = []
+
+        async def chat(self, messages, **kwargs):
+            return "Tenaga kerja dikerahkan untuk perang [1]."
+
     async def run_search():
         real = pipe._web_search
+        real_client = pipe._OllamaClient
         pipe._web_search = lambda *a, **k: (FAKE_RESULTS, "")
+        pipe._OllamaClient = _StubClientFactory
         try:
             return await pipe.Pipe().pipe(
                 {"model": "pdf_study_pipe.ringkasan",
@@ -88,6 +99,7 @@ def main() -> int:
             )
         finally:
             pipe._web_search = real
+            pipe._OllamaClient = real_client
 
     reply = asyncio.run(run_search())
     check("search works without any attachment",
@@ -124,6 +136,28 @@ def main() -> int:
     query = pipe._search_query_for("tambah dari internet kalo perlu", topical)
     check("a filler-only request searches the document topic, not its title",
           "romusha" in query.lower() and "kisi" not in query.lower(), query[:60])
+
+    # 8b. The same question asked twice must not hit the network twice.
+    import tempfile
+
+    calls = {"n": 0}
+
+    def counting_search(*args, **kwargs):
+        calls["n"] += 1
+        return list(FAKE_RESULTS), ""
+
+    real_search = pipe._web_search
+    pipe._web_search = counting_search
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            cached_pipe = pipe.Pipe()
+            cached_pipe.valves.CACHE_DIR = tmp
+            first, _ = cached_pipe._search_cached("dampak romusha")
+            second, _ = cached_pipe._search_cached("  Dampak  Romusha ")
+        check("an identical search is served from cache", calls["n"] == 1 and bool(second),
+              f"{calls['n']} upstream call(s)")
+    finally:
+        pipe._web_search = real_search
 
     # 9. Fetching result pages must not become a request forger.
     check("loopback and link-local targets are refused",

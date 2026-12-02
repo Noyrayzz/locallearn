@@ -33,6 +33,7 @@ STEPS = [
     ("edge cases", ["spike/test_edge_cases.py"]),
     ("security regressions", ["spike/test_security.py"]),
     ("web search", ["spike/test_web_search.py"]),
+    ("network guard", ["spike/test_ssrf.py"]),
 ]
 
 

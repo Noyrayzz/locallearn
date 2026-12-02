@@ -38,6 +38,7 @@ import socket
 import stat
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -55,6 +56,7 @@ MIN_PAGE_CHARS = 50          # FR-05: below this a page is "empty"
 SCAN_PAGE_RATIO = 0.5        # FR-05: fraction of empty pages that means "scanned"
 SUMMARY_GROUP_PAGES = 3      # FR-06: pages per summary step
 MAX_QUESTIONS = 5            # FR-08
+WEB_CACHE_TTL = 3600          # seconds a search result stays reusable
 MAX_SUMMARY_CHUNKS = 12      # 36 body pages per request: bounds model spend
 QUOTE_MATCH_THRESHOLD = 0.86 # FR-09 fuzzy floor for source_quote
 MAX_QUESTION_ATTEMPTS = 2    # FR-09: retry once, then drop the chunk
@@ -1156,7 +1158,27 @@ def _search_intent(prompt: str) -> str | None:
     return query or None
 
 
-def _http_get(url: str, timeout: int) -> str:
+MAX_HTTP_BYTES = 1_000_000
+
+
+def _peer_address(response) -> str:
+    """Best-effort peer IP of an open response (absent on some stacks)."""
+    for path in ((response, "fp", "raw", "_sock"), (response, "fp", "_sock"),
+                 (response, "fp", "raw"), (response, "fp", "socket")):
+        obj = response
+        try:
+            for attr in path[1:]:
+                obj = getattr(obj, attr)
+            name = obj.getpeername()
+            return str(name[0])
+        except Exception:
+            continue
+    return ""
+
+
+def _http_get(url: str, timeout: int, allow_private: bool = False) -> str:
+    if not allow_private and not _is_public_url(url):
+        raise OSError("refusing a non-public address")
     request = urllib.request.Request(
         url,
         headers={
@@ -1167,9 +1189,65 @@ def _http_get(url: str, timeout: int) -> str:
             "Accept-Language": "id,en;q=0.8",
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        raw = response.read(2_000_000)
+    handlers = [] if allow_private else [_PublicOnlyRedirects()]
+    opener = urllib.request.build_opener(*handlers)
+    deadline = time.monotonic() + timeout
+    with opener.open(request, timeout=timeout) as response:
+        # The name was resolved before connecting; check the address we actually
+        # reached, so a DNS answer that changes between the two is caught.
+        peer = _peer_address(response)
+        if peer and not allow_private and not _is_public_ip(peer):
+            raise OSError("connection landed on a non-public address")
+        try:
+            declared = int(response.headers.get("Content-Length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_HTTP_BYTES:
+            raise OSError("response too large")
+
+        # timeout bounds each socket operation, not the whole exchange: a server
+        # sending one byte per interval would otherwise hold the request (and
+        # the event loop) open indefinitely.
+        data = bytearray()
+        while len(data) < MAX_HTTP_BYTES:
+            if time.monotonic() > deadline:
+                break
+            chunk = response.read1(65536)
+            if not chunk:
+                break
+            data.extend(chunk)
+        raw = bytes(data)
     return raw.decode("utf-8", errors="replace")
+
+
+def _is_public_ip(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address.split("%")[0])
+    except ValueError:
+        return False
+    return not (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+    )
+
+
+class _PublicOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to another public address.
+
+    Without this the pre-flight check on the original URL is decorative: any
+    public page can answer 302 to 169.254.169.254 (cloud metadata) or
+    127.0.0.1 and urllib will happily open it.
+    """
+
+    max_redirections = 4
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_public_url(target):
+            raise urllib.error.HTTPError(
+                req.full_url, code, "redirect to a non-public address refused", headers, fp
+            )
+        return super().redirect_request(req, fp, code, msg, headers, target)
 
 
 def _is_public_url(url: str) -> bool:
@@ -1179,17 +1257,20 @@ def _is_public_url(url: str) -> bool:
     the server process: without this, a result pointing at 127.0.0.1 or
     169.254.169.254 would turn the search feature into a request forger.
     """
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
     try:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
         infos = socket.getaddrinfo(parsed.hostname, None)
-    except OSError:
+    except (OSError, ValueError, UnicodeError):
+        # UnicodeError/IDNA failures and malformed netlocs are "not public",
+        # not an exception the request should die on.
         return False
     for info in infos:
-        address = ipaddress.ip_address(info[4][0])
-        if (address.is_private or address.is_loopback or address.is_link_local
-                or address.is_reserved or address.is_multicast):
+        try:
+            if not _is_public_ip(str(info[4][0])):
+                return False
+        except (ValueError, IndexError, TypeError):
             return False
     return True
 
@@ -1212,7 +1293,10 @@ def _page_text(url: str, timeout: int, limit: int = 1200) -> str:
 
 
 def _clean_url(url: str) -> str:
-    parsed = urllib.parse.urlparse(url)
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:  # "Invalid IPv6 URL", bad brackets
+        return ""
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return ""
     return urllib.parse.urlunparse(
@@ -1224,7 +1308,8 @@ def _ddg_unwrap(href: str) -> str:
     """DuckDuckGo wraps results as /l/?uddg=<encoded>; unwrap to the real URL."""
     href = html.unescape(href)
     parsed = urllib.parse.urlparse(href)
-    if "duckduckgo.com" in parsed.netloc and parsed.path.startswith("/l/"):
+    host = (parsed.hostname or "").lower()
+    if (host == "duckduckgo.com" or host.endswith(".duckduckgo.com")) and parsed.path.startswith("/l/"):
         target = urllib.parse.parse_qs(parsed.query).get("uddg")
         if target:
             return _clean_url(target[0])
@@ -1235,7 +1320,9 @@ def _ddg_unwrap(href: str) -> str:
 
 def _search_searxng(base: str, query: str, limit: int, timeout: int) -> list[dict]:
     url = f"{base.rstrip('/')}/search?format=json&language=id-ID&q={urllib.parse.quote(query)}"
-    payload = json.loads(_http_get(url, timeout))
+    # SEARXNG_URL is operator configuration, not attacker-controlled data, so a
+    # local instance (http://localhost:8888) must keep working.
+    payload = json.loads(_http_get(url, timeout, allow_private=True))
     results = []
     for item in (payload.get("results") or [])[: limit * 2]:
         link = _clean_url(str(item.get("url") or ""))
@@ -1520,13 +1607,14 @@ class Pipe:
                 if offered and _AFFIRMATIVE_RE.match(prompt):
                     query = offered
             if query:
-                results, error = _web_search(
-                    query, self.valves.SEARXNG_URL, self.valves.MAX_WEB_RESULTS,
-                    self.valves.SEARCH_TIMEOUT,
+                results, error = await asyncio.to_thread(
+                    self._search_cached, query
                 )
                 if error:
                     return error
-                results = _enrich_results(results, self.valves.SEARCH_TIMEOUT)
+                results = await asyncio.to_thread(
+                    _enrich_results, results, self.valves.SEARCH_TIMEOUT
+                )
                 answer = await self._answer_from_web(query, results, client)
                 return _render_web_answer(query, answer, results)
 
@@ -1551,6 +1639,22 @@ class Pipe:
         except PDFError as exc:
             return str(exc)
         return "Mode tidak dikenal. Pilih Ringkasan atau Kuis dari daftar model."
+
+    def _search_cached(self, query: str) -> tuple[list[dict], str]:
+        """Run a search, reusing a recent identical one (blocking; call in a thread)."""
+        normalized = re.sub(r"\s+", " ", query.strip().lower())
+        key = _cache_key(normalized, "web", "v1")
+        cached = _cache_get(self.valves.CACHE_DIR, key)
+        if isinstance(cached, dict) and cached.get("results"):
+            if time.time() - float(cached.get("ts") or 0) < WEB_CACHE_TTL:
+                return cached["results"], ""
+        results, error = _web_search(
+            query, self.valves.SEARXNG_URL, self.valves.MAX_WEB_RESULTS,
+            self.valves.SEARCH_TIMEOUT,
+        )
+        if results:
+            _cache_put(self.valves.CACHE_DIR, key, {"ts": time.time(), "results": results})
+        return results, error
 
     async def _answer_from_web(self, question: str, results: list[dict], client) -> str:
         """Answer strictly from the snippets, citing them by number."""
@@ -1711,12 +1815,11 @@ class Pipe:
         thin = len(_body_pages(pages)) < 5
         if self.valves.ENABLE_WEB_SEARCH and _pre_authorized(prompt) and (offer or thin):
             query = _search_query_for(prompt, pages)
-            results, error = _web_search(
-                query, self.valves.SEARXNG_URL, self.valves.MAX_WEB_RESULTS,
-                self.valves.SEARCH_TIMEOUT,
-            )
+            results, error = await asyncio.to_thread(self._search_cached, query)
             if results:
-                results = _enrich_results(results, self.valves.SEARCH_TIMEOUT)
+                results = await asyncio.to_thread(
+                    _enrich_results, results, self.valves.SEARCH_TIMEOUT
+                )
                 answer = await self._answer_from_web(query, results, client)
                 return f"{reply}\n\n{_render_web_answer(query, answer, results)}"
             return f"{reply}\n\n{offer}\n\n> {error}"
