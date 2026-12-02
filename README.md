@@ -1,390 +1,347 @@
 # LocalLearn
 
-Asisten belajar offline untuk laptop 8 GB tanpa GPU. Ubah PDF materi jadi
-ringkasan per bab dan kuis latihan, dengan nomor halaman dan kutipan yang
-ditempel oleh kode — bukan dikarang model.
+Asisten belajar **offline** untuk laptop 8 GB tanpa GPU. Unggah PDF materi, dapat
+ringkasan per bagian dan kuis latihan — dengan **nomor halaman dan kutipan yang
+ditempel oleh kode, bukan dikarang model**.
 
-Berjalan di atas [Ollama](https://ollama.com) dan [Open WebUI](https://openwebui.com),
-tanpa fork. 100% offline setelah instalasi.
+Dibangun di atas [Ollama](https://ollama.com) + [Open WebUI](https://openwebui.com)
+**tanpa fork**. Setelah instalasi, tidak ada satu pun permintaan yang keluar ke internet.
+
+![MIT](https://img.shields.io/badge/lisensi-MIT-14776a)
+![Python](https://img.shields.io/badge/Python-3.12-14776a)
+![Offline](https://img.shields.io/badge/offline-100%25-14776a)
+![Open WebUI](https://img.shields.io/badge/Open%20WebUI-0.13.5-d9822b)
+![Model](https://img.shields.io/badge/model-Qwen3%204B%20Q4__K__M-d9822b)
 
 ---
 
-## Prasyarat
+## Kenapa
+
+Alat AI yang ada butuh internet, RAM besar, atau jawabannya sulit dicek ke halaman
+sumber. LocalLearn menempuh jalan lain:
+
+- **Jalan di laptop sekolah.** Qwen3 4B kuantisasi Q4_K_M, CPU-only, puncak RAM
+  aplikasi ~4,8 GB (batas desain 6,5 GB pada mesin 8 GB).
+- **Sitasi tidak bisa dikarang.** Nomor halaman, kutipan, dan kunci jawaban
+  seluruhnya berasal dari kode yang membaca PDF; model hanya menulis prosa.
+- **Tanpa hafal perintah.** Kirim PDF saja, atau ketik `rangkum` / `kuis` / `lanjut`.
+- **Tidak butuh akun, tidak butuh login.** Satu pengguna, satu laptop, jalan di
+  `127.0.0.1`.
+
+---
+
+## Fitur
+
+| | |
+| --- | --- |
+| **Ringkasan bertahap** | Peta Konsep, Poin Inti, Daftar Istilah. Halaman diringkas per 3 lembar lalu digabung; hasil di-cache. |
+| **Kuis pilihan ganda** | Maksimal 5 soal, satu per satu, tiap soal wajib lolos verifikasi kutipan. |
+| **Active recall** | Soal tanpa opsi; jawaban acuan + kutipan ditampilkan setelah kamu menjawab, dinilai sendiri. |
+| **Tanya lanjutan** | "kenapa itu penting?" dijawab dari halaman yang tadi dibahas — tanpa unggah ulang. |
+| **Judul bagian** | `rangkum day 1-3` atau `ringkas bab 2` tanpa mencari nomor halaman. |
+| **Cari di internet (opsional)** | Hanya kalau kamu minta; hasil diberi label jelas dan terpisah dari materi. |
+| **Tema ramah** | Antarmuka terang, membulat, huruf besar, 4 kartu kegiatan, chip saran. Tanpa fork Open WebUI. |
+
+---
+
+## Kebutuhan
 
 | Komponen | Kebutuhan |
 | --- | --- |
 | OS | Windows 10/11, Ubuntu 22.04+, macOS 13+ |
-| RAM | 8 GB (6.5 GB dipakai saat inferensi) |
-| Disk | ~7 GB (model 2.5 GB + Open WebUI + PyTorch CPU) |
-| GPU | Tidak perlu. CPU-only. |
-| Internet | Hanya saat instalasi (unduh model + paket) |
-| Python | 3.12 — dipasang otomatis oleh `uv` |
+| RAM | 8 GB (aplikasi ~4,8 GB saat inferensi) |
+| Disk | ~7 GB (model 2,5 GB + Open WebUI + PyTorch CPU) |
+| GPU | Tidak perlu |
+| Internet | Hanya saat instalasi |
+| Python | 3.12 (dipasang otomatis oleh `uv`) |
 
 ---
 
 ## Instalasi
 
-### Windows
+```bash
+git clone <url-repo> locallearn
+cd locallearn
+```
+
+**Windows**
 
 ```bat
-git clone <repo> locallearn
-cd locallearn
 scripts\install-windows.bat
 ```
 
-### Linux / macOS
+**Linux / macOS**
 
 ```bash
-git clone <repo> locallearn
-cd locallearn
 bash scripts/install-linux-mac.sh
 ```
 
-Keduanya melakukan hal yang sama: pasang Ollama, unduh Qwen3 4B, buat venv
-Python 3.12, pasang PyTorch CPU-only, pasang Open WebUI versi yang di-pin,
-lalu daftarkan Pipe-nya. Waktu: 30–60 menit, kebanyakan untuk unduh model.
+Installer melakukan hal yang sama di kedua platform: menyiapkan Ollama, mengunduh
+model, membuat venv Python 3.12, memasang PyTorch CPU-only, memasang
+`open-webui==0.13.5` (di-pin), lalu mendaftarkan Pipe beserta temanya.
+Waktu 30–60 menit, sebagian besar untuk unduh model.
 
-Setelah selesai:
+---
+
+## Menjalankan
 
 ```bash
 # Windows
 scripts\run-windows.bat
+
 # Linux / macOS
 bash scripts/run-linux-mac.sh
 ```
 
-Buka <http://localhost:8080>. **Tidak ada login dan tidak ada sandi** — server
-jalan dengan `WEBUI_AUTH=false`, jadi UI langsung masuk ke chat sebagai satu
-pengguna lokal (`User`).
+Buka <http://localhost:8080>. Server diikat ke `127.0.0.1`, `ENABLE_SIGNUP=false`,
+dan berjalan dengan `WEBUI_AUTH=false` — langsung masuk sebagai satu pengguna lokal.
+Tidak ada sandi yang perlu diketik atau disimpan.
 
-Skrip `run` juga menyetel `ENABLE_SIGNUP=false` dan mengikat server ke
-`127.0.0.1`, supaya hanya mesin ini yang bisa membukanya. LocalLearn memang
-untuk satu pengguna: tanpa login, siapa pun yang bisa menjangkau port 8080
-memegang kendali penuh.
-
-Dua hal yang perlu kamu tahu soal mode ini:
-
-- Open WebUI menolak `WEBUI_AUTH=false` kalau database-nya **sudah punya user**.
-  Instalasi baru langsung jalan begini; kalau kamu punya instalasi lama yang
-  memakai sandi, hapus folder data (`~/.locallearn/…`, `DATA_DIR`) untuk pindah
-  ke mode tanpa login — chat lama ikut terhapus.
-- Kalau kamu ingin login kembali, jalankan dengan `WEBUI_AUTH=true` lalu buat
-  akun pertama; Pipe yang sudah terpasang tetap dipakai.
+> Ingin login? Jalankan dengan `WEBUI_AUTH=true`, buat akun pertama, Pipe tetap dipakai.
+> Open WebUI menolak `WEBUI_AUTH=false` bila database sudah punya user.
 
 ---
 
-## Windows: native atau WSL?
+## Cara pakai
 
-**Pakai native** (`install-windows.bat`). Itu jalur utama dan yang diuji.
+Hanya ada satu model: **LocalLearn · Belajar**. Niat dibaca dari pesan, bukan dari
+dropdown.
 
-Alasannya bukan selera, tapi RAM — dan RAM adalah batasan produk ini:
-
-| | Native | WSL2 |
-| --- | --- | --- |
-| Windows sendiri | ~2,5–3 GB | ~2,5–3 GB |
-| Kernel/VM tambahan | — | VM Linux penuh + page cache sendiri |
-| Aplikasi (WebUI + Ollama + model) | ~3,3–4 GB | sama, tapi di dalam VM |
-| Sisa untuk browser/tugas lain | ~1,5–2 GB | ~0,5–1 GB |
-
-WSL2 default memakai 50% RAM host sebagai plafon dan **tidak segera
-mengembalikannya** ke Windows (`autoMemoryReclaim` membantu, tapi malas). Di
-laptop 8 GB hasilnya: Windows + VM saling dorong ke swap, dan laptop pelajar
-justru lebih lambat daripada native. Contoh nyata dari mesin pengembangan
-(15,7 GB): `~/.wslconfig` di sana berisi `memory=10GB` — angka itu akan
-mematikan laptop 8 GB.
-
-Kalau kamu tetap mau WSL (misalnya sudah hidup di dalamnya), setel dulu:
-
-```ini
-# %USERPROFILE%\.wslconfig
-[wsl2]
-memory=4GB
-swap=2GB
-processors=4
-
-[experimental]
-autoMemoryReclaim=gradual
-```
-
-lalu `wsl --shutdown`, baru jalankan `bash scripts/install-linux-mac.sh` di
-dalam distro. Skrip Linux-nya POSIX murni (tidak ada bagian khusus Windows),
-jadi jalan apa adanya.
-
-Yang perlu kamu tahu kalau memilih WSL: server harus diakses dari browser
-Windows lewat `http://localhost:8080` (WSL2 meneruskan localhost), dan folder
-data sebaiknya di dalam filesystem Linux (`~/.locallearn`), bukan di `/mnt/c`,
-karena akses `/mnt/c` lambat dan mengubah izin file.
-
----
-
-## Penggunaan
-
-1. Pilih model **LocalLearn · Ringkasan Bertahap** atau **LocalLearn · Kuis &
-   Active Recall** di pemilih model.
-2. Unggah PDF berteks (bukan hasil scan).
-3. Kirim pesan berisi rentang halaman.
-
-### Ringkasan Bertahap
-
-```
-ringkas hlm 4-15
-```
-
-Menghasilkan tiga bagian: **Peta Konsep**, **Poin Inti**, **Daftar Istilah**.
-Halaman diringkas per 3 halaman lalu digabung, dengan progres per langkah.
-Hasilnya di-cache — permintaan yang sama tidak memanggil model lagi.
-
-### Kuis & Active Recall
-
-```
-buat soal hlm 4-8
-```
-
-Maksimal 5 soal, satu per satu, satu soal per halaman bersih. Jawab dengan
-`A` / `B` / `C` / `D`. Kunci, penjelasan, kutipan, dan halaman sumber
-ditampilkan setelah menjawab.
-
-Untuk Active Recall, tulis `recall hlm 4-6`. Soal tanpa pilihan ganda; setelah
-kamu menjawab, ketik `jawaban referensi` untuk melihat jawaban acuan dan
-kutipannya, lalu nilai sendiri. Model tidak pernah menilai jawabanmu.
-
-### Perintah lain
-
-| Perintah | Arti |
+| Yang kamu lakukan | Yang terjadi |
 | --- | --- |
-| `lanjut` | Soal berikutnya |
-| `jawaban referensi` | Tampilkan acuan (mode recall) |
-| `ringkas hlm i-iii` | Rentang memakai label romawi juga bisa |
+| Unggah PDF, kirim tanpa teks | Langsung diringkas (≤ 12 halaman: seluruh dokumen) |
+| `rangkum` / `ringkas` | Ringkasan bagian pertama |
+| `lanjut` | Lanjut ke halaman berikutnya |
+| `kuis` / `latihan` / `active recall` | Mulai latihan |
+| Jawab `A` / `B` / `C` / `D` | Dinilai langsung; kunci, alasan, dan halaman sumber muncul |
+| "kenapa itu penting?" | Dijawab dari materi yang tadi dibahas |
+| Klik chip di atas kolom tulis | Lanjut / Buat kuis / Jelaskan lagi / Cari di internet |
+
+Nomor halaman tetap bisa dipakai kalau mau presisi (`ringkas hlm 9-11`), dan judul
+bagian juga (`rangkum day 1-3`). Tidak wajib.
+
+### Contoh sesi
+
+```
+kamu : (unggah Modul_Kokurikuler.pdf, tekan kirim)
+bot  : # Ringkasan hlm 1–3
+       ## Peta Konsep …
+       ## Poin Inti …
+       ## Daftar Istilah …
+       > Ketik lanjut untuk hlm 4–6.
+
+kamu : lanjut
+bot  : # Ringkasan hlm 4–6 …
+
+kamu : kuis
+bot  : **Soal 1/5** · sumber hlm 4
+       Pertanyaan …
+       A. …  B. …  C. …  D. …
+
+kamu : C
+bot  : ✅ Benar — kuncinya C. …
+       > Sumber: hlm 4
+```
+
+---
+
+## Sitasi dijamin kode
+
+Aturan keras proyek ini: **model tidak pernah menulis nomor halaman**.
+
+- Teks diekstrak per halaman dengan `pymupdf`, jadi batas halaman tidak hilang
+  (tanpa chunking RAG yang mengaburkan asal kutipan).
+- Setiap `source_quote` dari model dicocokkan ke teks halaman (`_quote_matches`,
+  ambang 0,86). Soal yang kutipannya tidak ada di halaman tersebut **dibuang**,
+  bukan ditampilkan dengan sitasi palsu.
+- Kunci jawaban harus muncul di dalam kutipan itu; pengecoh harus memakai kata
+  yang tidak ada di kutipan.
+- Baris `Sumber:` dan label halaman ditempel kode setelah jawaban jadi.
+- Halaman kosong / daftar isi / daftar pustaka difilter sebelum dipakai.
+
+Konsekuensinya: kalau model mengarang, pengguna tidak melihatnya sebagai fakta —
+soal gagal verifikasi dan dibuang, atau ringkasan tetap menyebut halaman aslinya.
 
 ---
 
 ## Kalau materinya kurang
 
-LocalLearn tidak searching sendiri. Setelah ringkasan, kalau kode melihat materinya
-tidak cukup — halaman banyak yang kosong/scan, atau pertanyaanmu memakai istilah yang
-tidak ada di dokumen — dia menawarkan:
+Tidak ada pencarian otomatis. Kalau kode menilai materi tidak cukup (banyak halaman
+tanpa teks, atau istilah dalam pertanyaan tidak ada di dokumen), muncul tawaran:
 
-> Materi ini kemungkinan belum cukup: pertanyaanmu memakai istilah yang tidak ada di
-> materi ini.
-> Kalau mau, ketik **cari di internet dampak ekonomi pendudukan jepang** atau cuma
-> **ya**, dan aku cari di luar materi ini.
+> Materi ini kemungkinan belum cukup: pertanyaanmu memakai istilah yang tidak ada di materi ini.
+> Kalau mau, ketik **cari di internet dampak ekonomi pendudukan jepang**, atau **ya**.
 
-Kalau kamu setuju, hasil web muncul dengan label jelas:
+Kalau topiknya ternyata ada di halaman lain, LocalLearn menunjuk halamannya
+alih-alih mengeluh:
 
-- judulnya **"Jawaban dari internet"**, dengan catatan bahwa nomor halaman PDF tidak
-  berlaku di situ;
-- jawaban disusun **hanya** dari kutipan hasil pencarian, dengan penanda `[1]`, `[2]`;
-- daftar sumbernya ditempel oleh kode (judul + URL asli), bukan dikarang model;
-- offline atau diblokir → pesan jelas, bukan error.
+> Istilah itu ada di hlm 12, di luar rentang yang tadi dibahas. Ketik **ringkas hlm 12** …
 
-Kamu juga bisa langsung minta tanpa menunggu tawaran: `cari di internet <pertanyaan>`
-— bahkan tanpa mengunggah PDF.
-
-Valve yang mengatur: `ENABLE_WEB_SEARCH` (default nyala), `SEARXNG_URL` (kosong =
-DuckDuckGo), `MAX_WEB_RESULTS` (4), `SEARCH_TIMEOUT` (15 detik).
+Hasil web selalu diberi label "Jawaban dari internet", disusun hanya dari kutipan
+hasil pencarian dengan penanda `[1]`, `[2]`, dan daftar sumbernya ditempel kode.
+Offline atau diblokir → pesan jelas, bukan error.
 
 ---
 
-## Batasan yang disengaja
+## Privasi
 
-- **PDF saja.** DOCX/PPTX dan OCR belum ada; PDF hasil scan ditolak dengan pesan jelas.
-- **Tanpa RAG.** Teks diekstrak per halaman dengan `pymupdf` supaya batas halaman
-  tidak hilang. Embedding dinonaktifkan.
-- **Satu pengguna.** Tidak ada riwayat antar-sesi, multi-user, atau cloud.
-- **Tanpa GPU.** Model digerakkan di CPU.
-- **Hanya PDF di folder unggahan.** Pipe menolak path di luar `DATA_DIR/uploads`
-  (atau `UPLOAD_DIR`/valve `UPLOAD_ROOT`), supaya permintaan tidak bisa menyuruh
-  server membaca dokumen lain di laptop.
+- Setelah instalasi, **tidak ada trafik keluar**: model, PDF, dan riwayat ada di mesin.
+- Pencarian web hanya berjalan bila kamu memintanya (bisa dimatikan lewat valve).
+- Unggahan disimpan di `DATA_DIR/uploads`; cache dan sesi di `~/.locallearn/`.
+- Pipe hanya mau membuka PDF di dalam folder unggahan server — permintaan tidak bisa
+  menyuruh server membaca dokumen lain di laptop.
+
+---
+
+## Arsitektur
+
+```text
+Browser ──> Open WebUI 0.13.5 (localhost:8080)
+                │
+                └─ Pipe "pdf_study_pipe"  (fungsi Python, tanpa fork)
+                     ├─ pymupdf        ekstraksi teks per halaman
+                     ├─ filter halaman daftar isi / pustaka / kosong
+                     ├─ ringkasan bertahap 3 halaman → gabung
+                     ├─ kuis + verifikasi kutipan
+                     └─ HTTP ──> Ollama (localhost:11434, qwen3:4b-instruct Q4_K_M)
+```
+
+### Struktur repo
+
+```text
+locallearn/
+├── functions/
+│   └── pdf_study_pipe.py      # seluruh logika: ekstraksi, ringkasan, kuis, web
+├── scripts/
+│   ├── install-windows.bat    # installer Windows
+│   ├── install-linux-mac.sh   # installer Linux/macOS
+│   ├── run-windows.bat        # server + tema
+│   ├── run-linux-mac.sh
+│   ├── install_pipe.py        # daftarkan Pipe lewat API + verifikasi
+│   ├── install_theme.py       # pasang custom.css / loader.js / font
+│   └── apply_theme_when_ready.py
+├── themes/
+│   ├── locallearn.css         # tema "Belajar Ceria"
+│   ├── loader.js              # tema terang default, sapaan, kartu, chip
+│   └── fonts/                 # Nunito (SIL OFL) + lisensi
+├── spike/                     # harness uji + fixture PDF
+├── docs/
+└── README.md
+```
+
+### Konfigurasi (Valves)
+
+Admin Panel → Functions → LocalLearn → Valves.
+
+| Valve | Default | Arti |
+| --- | --- | --- |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Alamat Ollama |
+| `MODEL` | `qwen3:4b-instruct-2507-q4_K_M` | Model non-thinking |
+| `NUM_CTX` | `8192` | Jendela konteks. 3,9 GB RAM terukur; turunkan ke 4096 di mesin 4–6 GB |
+| `CACHE_DIR` | kosong = `~/.locallearn` | Cache ringkasan + sesi |
+| `UPLOAD_ROOT` | kosong = `DATA_DIR/uploads` | Satu-satunya folder PDF yang boleh dibaca |
+| `SHOW_PROGRESS` | `true` | Catatan progres per langkah |
+| `ENABLE_WEB_SEARCH` | `true` | Izinkan "cari di internet" |
+| `SEARXNG_URL` | kosong = DuckDuckGo | Instance SearXNG sendiri |
+| `MAX_WEB_RESULTS` | `4` | Hasil web yang dipakai |
+| `SEARCH_TIMEOUT` | `15` | Detik per permintaan web |
+| `DEBUG` | `false` | Tulis jejak ke `~/.locallearn/trace.jsonl` |
 
 ---
 
 ## Testing
 
-`spike/run_all.py` adalah gerbang rilis. Skripnya tidak pernah mendaftarkan akun
-dan tidak menyimpan kredensial di repo: di mode tanpa login ia memakai akun
-default server, dan kalau kamu menjalankan `WEBUI_AUTH=true` setel
-`LOCALLEARN_EMAIL`/`LOCALLEARN_PASSWORD` ke akun yang sudah ada.
-
 ```bash
-python spike/run_all.py
+.venv/Scripts/python.exe spike/run_all.py      # Windows
+.venv/bin/python        spike/run_all.py       # Linux/macOS
 ```
 
-Isi suite: `benchmark_pdf.py` (kualitas soal), `smoke_test.py` (end-to-end lewat
-API), `test_edge_cases.py` (scan, label romawi, recall), `test_security.py`
-(kontainmen path unggahan, escaping markdown, batas jumlah chunk ringkasan).
+Gerbang rilis: fixtures → pasang Pipe → benchmark → smoke → edge cases → keamanan
+→ web search → redirect → konteks → follow-up → offer → sections → tema.
+Rilis hanya kalau semuanya lulus; `run_all.py` keluar non-zero bila ada yang gagal.
+
+| Suite | Isi |
+| --- | --- |
+| `smoke_test.py` | End-to-end lewat API: PDF kosong, `rangkum`, `lanjut`, kuis, cache |
+| `test_edge_cases.py` | PDF scan, label romawi, recall, DOCX ditolak, rentang mustahil |
+| `test_security.py` | Kontainmen path unggahan, escaping markdown, batas chunk |
+| `test_web_search.py` | Pencarian diizinkan/ditolak, hasil kosong, offline |
+| `test_ssrf.py` | Alamat privat/redirect tidak diikuti |
+| `test_context.py` | Tidak ada prompt melebihi `NUM_CTX` |
+| `test_followup.py` | Pertanyaan lanjutan dijawab, bukan diulang |
+| `test_offer.py` | Tawaran "materi kurang" tidak salah tuduh |
+| `test_sections.py` | `day 1-3` / `bab 2` → halaman yang benar |
+| `test_intent.py` | Satu model, niat dari pesan |
+| `test_theme.py` | Tema terpasang dan tahan restart |
+
+Uji tidak menyimpan kredensial: di mode tanpa login dipakai akun default server;
+bila `WEBUI_AUTH=true`, setel `LOCALLEARN_EMAIL` / `LOCALLEARN_PASSWORD`.
 
 ---
 
 ## Troubleshooting
 
-**Server mati saat start dengan `FileNotFoundError: '/tmp\\open-webui-...'`.**
-Open WebUI 0.13.5 hardcode `/tmp` di `utils/machines/managed.py`, yang tidak ada
-di Windows. Skrip `run` sudah menangani ini dengan menyetel `TMPDIR`. Kalau kamu
-menjalankan `open-webui serve` manual, set dulu:
+**Server mati saat start: `FileNotFoundError: '/tmp\open-webui-...'`**
+Open WebUI 0.13.5 hardcode `/tmp`. Skrip `run` sudah menyetel `TMPDIR`; kalau kamu
+menjalankan `open-webui serve` manual, set `TMPDIR=%TEMP%` dulu.
 
-```bat
-set TMPDIR=%TEMP%
-```
+**`Error creating function` saat memasang Pipe**
+Venv buatan `uv` tidak menyertakan pip, sedangkan frontmatter `requirements:`
+dipasang lewat pip. Installer sudah menjalankan `uv pip install pip`. Manual:
+`uv pip install --python .venv/Scripts/python.exe pip`.
 
-**Pipe gagal dipasang: `Error creating function`.**
-Frontmatter `requirements:` dipasang lewat `python -m pip`. Venv yang dibuat `uv`
-tidak menyertakan pip, jadi langkah itu gagal dan function ditolak. Perbaikannya
-sudah ada di installer (`uv pip install pip`). Kalau manual:
-
-```bash
-uv pip install --python .venv/Scripts/python.exe pip
-```
-
-**Model lambat atau mesin nge-lag.**
-Turunkan `NUM_CTX` di Admin Panel > Functions > LocalLearn > Valves (8192 → 4096),
-atau pakai rentang halaman yang lebih pendek. RAM puncak terukur ~3.2 GB untuk
-model saja; Open WebUI menambah ~0.5–1 GB.
+**Model lambat / mesin nge-lag**
+Turunkan `NUM_CTX` (8192 → 4096) atau pakai rentang lebih pendek. Model sendiri
+memakai 3,2 GB pada 4096 dan 3,9 GB pada 8192; Open WebUI menambah 0,5–1 GB.
 
 **"Format file tidak didukung. Gunakan PDF."**
-File yang diunggah bukan PDF. Hanya PDF berteks yang didukung.
+Hanya PDF berteks. DOCX/PPTX belum didukung.
 
-**"PDF ini tampaknya hasil scan..."**
+**"PDF ini tampaknya hasil scan…"**
 Tidak ada layer teks. Jalankan OCR dulu (mis. `ocrmypdf`), lalu unggah hasilnya.
 
-**Model tidak muncul di pemilih.**
-Cek Admin Panel > Functions: Pipe harus **Active**. Lalu refresh halaman.
+**Model tidak muncul di pemilih**
+Admin Panel → Functions: Pipe harus **Active**, lalu refresh halaman.
 
-**`model ... not found` padahal modelnya sudah pernah diunduh.**
-Ollama yang dijalankan manual memakai `~/.ollama/models`, sedangkan app desktop
-bisa memakai folder lain (di mesin ini `D:\llm`). Setel dulu:
+**`model ... not found` padahal sudah diunduh**
+Ollama manual memakai `~/.ollama/models`; app desktop bisa memakai folder lain.
+Samakan dengan `set OLLAMA_MODELS=<folder>` sebelum `ollama serve`.
 
-```bat
-set OLLAMA_MODELS=D:\llm
-ollama serve
-```
+**Tema hilang setelah restart**
+Open WebUI menghapus semua berkas di `static/` saat boot lalu menyalin ulang dari
+`frontend/static/`. Jalankan `python scripts/install_theme.py` (menulis ke sumber
+itu juga), atau pakai skrip `run` yang memasangnya otomatis.
 
-**"File PDF harus berasal dari berkas yang kamu unggah ke sini."**
-Pipe hanya mau membuka PDF di dalam direktori unggahan server. Kalau kamu
-menjalankan Open WebUI dengan `DATA_DIR`/`UPLOAD_DIR` non-standar, setel juga
-salah satu variabel itu untuk proses server (atau valve `LOCALLEARN_UPLOAD_ROOT`),
-lalu kirim ulang pesannya.
+---
+
+## Batasan yang disengaja
+
+- **PDF berteks saja.** OCR, DOCX, PPTX belum ada.
+- **Tanpa RAG/embedding.** Teks dibaca per halaman agar batas halaman tetap pasti.
+- **Satu pengguna, satu laptop.** Tidak ada multi-user, cloud, atau sinkronisasi.
+- **CPU-only.** Tidak ada akselerasi GPU.
+- **Heuristik niat.** Kalau pesan ambigu, LocalLearn memilih ringkasan dan
+  menyebutkan apa yang dilakukannya — bukan diam-diam salah.
 
 ---
 
 ## Berkontribusi
 
-Struktur repo:
-
-```text
-locallearn/
-├── functions/
-│   └── pdf_study_pipe.py     # seluruh logika: ekstraksi, filter, ringkasan, kuis
-├── scripts/
-│   ├── install-windows.bat
-│   ├── install-linux-mac.sh
-│   ├── run-windows.bat
-│   ├── run-linux-mac.sh
-│   └── install_pipe.py       # daftarkan Pipe ke Open WebUI + verifikasi
-├── spike/
-│   ├── make_fixtures.py      # PDF uji (berteks, scan, label romawi)
-│   ├── benchmark_pdf.py      # ukur kualitas + latensi + RAM
-│   ├── smoke_test.py         # uji end-to-end di server hidup
-│   ├── test_edge_cases.py    # scan, label romawi, recall
-│   ├── test_owui_upload.py   # probe kontrak upload Open WebUI
-│   └── run_all.py            # gerbang rilis
-└── README.md
-```
-
-### Menambah mode baru
-
-1. Tambahkan entri di `Pipe.pipes()`:
-   ```python
-   {"id": "istilah", "name": "Kartu Istilah"}
-   ```
-2. Tangani `mode` di `Pipe.pipe()`:
-   ```python
-   if mode == "istilah":
-       return await self._mode_glossary(prompt, pages, file_hash, chat_id, client)
-   ```
-3. Tulis `_mode_glossary`. **Aturan keras:** nomor halaman dan kutipan selalu
-   berasal dari `_extract_pages()`, tidak pernah dari output model. Kalau butuh
-   validasi teks, pakai `_quote_matches()`.
-4. Kalau mode menghasilkan soal, lewatkan `validate_question()` sebelum
-   ditampilkan.
-
-### Menjalankan uji
-
-```bash
-.venv/Scripts/python.exe spike/run_all.py     # semua
-.venv/Scripts/python.exe spike/benchmark_pdf.py
-```
-
-`run_all.py` adalah gerbang rilis (FR-14): fixtures → pasang Pipe → benchmark →
-smoke test → edge cases. Rilis hanya kalau semuanya lulus.
+1. Jalankan `spike/run_all.py` sampai hijau sebelum mengirim PR.
+2. **Aturan keras:** nomor halaman dan kutipan selalu berasal dari kode, tidak
+   pernah dari keluaran model. Mode baru wajib memakai `_extract_pages()` dan
+   `_quote_matches()`.
+3. Soal baru wajib lewat `validate_question()` sebelum ditampilkan.
+4. Menambah mode = tambah entri di `Pipe.pipes()`, tangani di `Pipe.pipe()`, tulis
+   `_mode_*`, dan tambahkan suite di `spike/`.
 
 ---
 
-## Lisensi
+## Lisensi & kredit
 
-MIT.
+MIT — lihat [LICENSE](LICENSE).
 
-## Tampilan (tema Belajar Ceria)
-
-Antarmuka dibuat ramah untuk pelajar dan orang tua: terang, hangat, membulat,
-huruf lebih besar, dan empat kartu kegiatan di layar awal.
-
-- **Tanpa fork.** Dipasang lewat dua hook resmi Open WebUI yang memang kosong:
-  `static/custom.css` dan `static/loader.js` (keduanya dimuat `frontend/index.html`).
-- `themes/locallearn.css` — palet hangat, komposer membulat, pil mode berwarna,
-  kontras teks sekunder dinaikkan, target sentuh lebih besar.
-- `themes/loader.js` — menjaga tema terang sebagai default (pilihan gelap
-  pengguna tetap dihormati), sapaan dan placeholder berbahasa Indonesia, serta
-  kartu mulai-cepat yang mengisi prompt saat diklik. Kartu hilang di dalam chat.
-- `themes/fonts/` — Nunito (SIL OFL, lisensi ikut disalin) dibundle lokal,
-  jadi tampilan tidak mengambil apa pun dari internet.
-
-```bash
-python scripts/install_theme.py      # pasang / perbarui tema, idempoten
-python scripts/apply_branding.py     # kartu saran bawaan untuk akun tanpa riwayat
-python spike/test_theme.py           # 9 pemeriksaan berkas tema
-```
-
-Kedua skrip `run` memanggil `install_theme.py` otomatis. Setelah memasang,
-muat ulang halaman dengan Ctrl+Shift+R. Contoh hasil: `docs/theme-home.png`.
-
-## Percakapan lanjutan (follow-up)
-
-Setelah ringkasan atau kuis, kamu bisa langsung bertanya tanpa mengunggah PDF lagi
-— misalnya "kenapa itu penting?" atau "jelaskan bagian itu lebih detail". Aturannya:
-
-- Pertanyaan dijawab dari **halaman yang tadi dipelajari** (rentang yang sama) plus
-  ringkasan/soal sebelumnya, dan baris `Sumber:` tetap ditempel kode.
-- Kalau menulis rentang baru ("ringkas hlm 5-7"), itu tetap ringkasan baru.
-- Di mode Kuis, menjawab "A" tetap jawaban kuis; pertanyaan seperti "kenapa nomor 3 B?"
-  dijawab dari soal yang sedang berjalan.
-- PDF dan rentangnya diingat per percakapan di `~/.locallearn/sessions/`. Kalau file
-  unggahannya dihapus, pesan berikutnya minta unggah ulang.
-
-## Menyebut judul, bukan halaman
-
-Kalau modulnya memakai judul bagian ("DAY 1 — DISCOVER", "BAB 3"), kamu tidak
-perlu mencari nomor halamannya:
-
-- `rangkum day 1-3` → memakai halaman yang memuat judul Day 1 sampai Day 3,
-  dan menyebutkan rentang yang dipilih di jawabannya.
-- `ringkas bab 2`, `kuis day 1-4` juga berlaku.
-- Nomor halaman tetap didahulukan: `ringkas hlm 9-11` selalu berarti halaman itu.
-- Kalau dokumen tidak memakai penomoran tersebut, sistem kembali ke perilaku
-  biasa (rentang default), bukan menebak.
-
-## Cara pakai (tanpa hafal perintah)
-
-Cuma ada satu model: **LocalLearn · Belajar**. Niatnya dibaca dari pesan.
-
-| Yang kamu lakukan | Yang terjadi |
-| --- | --- |
-| Unggah PDF lalu kirim kosong | Langsung diringkas (dokumen ≤ 12 halaman diringkas utuh) |
-| Ketik `rangkum` / `ringkas` | Ringkasan bagian pertama |
-| Ketik `lanjut` | Lanjut ke halaman berikutnya |
-| Ketik `kuis` / `latihan` / `active recall` | Mulai latihan pilihan ganda |
-| Jawab `A` / `B` / `C` / `D` | Dinilai langsung, kunci + halaman sumber ditampilkan |
-| Tanya bebas ("kenapa itu penting?") | Dijawab dari materi yang tadi dibahas |
-| Klik chip di atas kolom tulis | Lanjut / Buat kuis / Jelaskan lagi / Cari di internet |
-
-Nomor halaman tetap bisa dipakai kalau mau presisi (`ringkas hlm 9-11`), dan
-judul bagian juga (`rangkum day 1-3`). Tidak wajib.
+- [Open WebUI](https://github.com/open-webui/open-webui) 0.13.5 (di-pin, tanpa fork)
+- [Ollama](https://ollama.com) + Qwen3 4B Instruct (Apache-2.0)
+- Font [Nunito](https://fonts.google.com/specimen/Nunito) — SIL Open Font License,
+  disalin di `themes/fonts/OFL.txt`
