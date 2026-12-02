@@ -1754,15 +1754,11 @@ class Pipe:
         self.id = "locallearn"
         self.name = "LocalLearn"
 
-    # FR-13: the two modes appear as separate models in the picker.
-    # Open WebUI concatenates the function name with each sub-model name with no
-    # separator ("LocalLearn" + "Ringkasan"). Leading separator here is what
-    # makes the picker read "LocalLearn · Ringkasan Bertahap".
+    # Satu model untuk pemakai awam: niatnya dibaca dari pesan, bukan dari
+    # dropdown. Id lama ("ringkasan"/"kuis") tetap dilayani supaya percakapan
+    # yang sudah ada dan alat uji lama tidak langsung rusak.
     def pipes(self) -> list[dict]:
-        return [
-            {"id": "ringkasan", "name": " · Ringkasan Bertahap"},
-            {"id": "kuis", "name": " · Kuis & Active Recall"},
-        ]
+        return [{"id": "belajar", "name": " · Belajar"}]
 
     async def pipe(
         self,
@@ -1863,17 +1859,13 @@ class Pipe:
         # A PDFError raised by the modes is a message for the learner, not a
         # crash: Open WebUI turns an escaping exception into a generic error.
         try:
-            if mode in ("ringkasan", "summary"):
-                # No page range and no summary wording, but a question: the
-                # learner is asking about what was just shown, not asking for a
-                # new summary of the default pages.
-                asked = parse_page_range(prompt, pages) is None
-                if asked and _looks_like_question(prompt) and session.get("range"):
-                    return await self._mode_followup(
-                        prompt, pages, file_hash, chat_id, client, "summary"
-                    )
-                return await self._mode_summary(prompt, pages, file_hash, chat_id, client)
-            if mode in ("kuis", "quiz"):
+            intent = _intent_mode(mode, prompt, pages, session)
+            if intent == "ask":
+                context = "quiz" if session.get("questions") else "summary"
+                return await self._mode_followup(
+                    prompt, pages, file_hash, chat_id, client, context
+                )
+            if intent == "quiz":
                 # "kenapa jawaban nomor 3 B?" is a question about the quiz that
                 # was just shown; answering it with the next question reads as
                 # being ignored. A bare answer ("A") never matches this.
@@ -1883,6 +1875,7 @@ class Pipe:
                             prompt, pages, file_hash, chat_id, client, "quiz"
                         )
                 return await self._mode_quiz(prompt, pages, file_hash, chat_id, client)
+            return await self._mode_summary(prompt, pages, file_hash, chat_id, client)
         except PDFError as exc:
             return str(exc)
         return "Mode tidak dikenal. Pilih Ringkasan atau Kuis dari daftar model."
@@ -1984,8 +1977,21 @@ class Pipe:
     async def _mode_summary(
         self, prompt: str, pages: list[Page], file_hash: str, chat_id: str, client: _OllamaClient
     ) -> str:
+        state = _session_load(self.valves.CACHE_DIR, chat_id) or {}
+        continue_from = state.get("next") if state.get("file") == file_hash else None
+
         if parse_page_range(prompt, pages) is not None:
             first, last, range_note = _range_or_whole(prompt, pages)
+        elif _is_continue(prompt) and continue_from:
+            # "lanjut" alone: keep going from where the last summary stopped.
+            body = _body_pages(pages)
+            rest = [p for p in body if p.number >= int(continue_from)]
+            chunk = rest[:SUMMARY_GROUP_PAGES] or rest
+            first, last = chunk[0].number, chunk[-1].number
+            range_note = (
+                f"Melanjutkan bagian sebelumnya ({_safe_inline(chunk[0].label, 24)}–"
+                f"{_safe_inline(chunk[-1].label, 24)})."
+            )
         else:
             section = _section_range(prompt, pages)
             if section:
@@ -1997,8 +2003,8 @@ class Pipe:
         selected = [p for p in pages if first <= p.number <= last]
 
         # Remember which pages this conversation is about so the next question
-        # ("kenapa itu penting?") can be answered from the same material.
-        state = _session_load(self.valves.CACHE_DIR, chat_id) or {}
+        # ("kenapa itu penting?") can be answered from the same material, and
+        # where to continue if the learner just types "lanjut".
         if state.get("file") == file_hash and _body_pages(selected):
             state["range"] = [first, last]
             try:
@@ -2029,6 +2035,23 @@ class Pipe:
             (range_note, _coverage_note(selected), _trim_note(cached_trimmed or []))
             if part
         ]
+        remaining = [p for p in _body_pages(pages) if p.number > last]
+        continue_note = ""
+        if remaining:
+            tail = remaining[:SUMMARY_GROUP_PAGES]
+            state["next"] = tail[0].number
+            continue_note = (
+                f"> Ketik **lanjut** untuk {_safe_inline(tail[0].label, 24)}–"
+                f"{_safe_inline(tail[-1].label, 24)}."
+            )
+            note_parts.append(continue_note)
+        else:
+            state.pop("next", None)
+        if state.get("file") == file_hash:
+            try:
+                _session_save(self.valves.CACHE_DIR, chat_id, state)
+            except OSError:
+                pass
         coverage = "\n\n".join(note_parts)
         offer = _search_offer(prompt, pages, selected)
         if offer:
@@ -2112,7 +2135,7 @@ class Pipe:
         _cache_put(self.valves.CACHE_DIR, key, payload)
         fresh_notes = [
             part for part in
-            (range_note, _coverage_note(selected), _trim_note(trimmed_pages))
+            (range_note, _coverage_note(selected), _trim_note(trimmed_pages), continue_note)
             if part
         ]
         reply = _render_summary(payload, cached=False, note="\n\n".join(fresh_notes),
@@ -2414,6 +2437,57 @@ class Pipe:
 # Rendering helpers
 # --------------------------------------------------------------------------- #
 
+def _quiz_in_progress(session: dict) -> bool:
+    """True while the learner is still answering a quiz that was built."""
+    if not session.get("built"):
+        return False
+    questions = session.get("questions") or []
+    answers = session.get("answers") or []
+    return bool(questions) and len(answers) < len(questions)
+
+
+_QUIZ_ANSWER_RE = re.compile(r"^\s*[a-dA-D](?:\s*[.)])?\s*$")
+
+
+def _intent_mode(requested: str, prompt: str, pages: list[Page], session: dict) -> str:
+    """Pick the behaviour for the single "Belajar" model.
+
+    Naive users type "rangkum", "kuis", "lanjut", or nothing at all; they do not
+    choose a model from a dropdown. Old explicit ids still behave as before.
+    """
+    requested = (requested or "").lower()
+    text = _strip_attachment_markup(prompt)
+
+    if requested in ("kuis", "quiz"):
+        return "quiz"
+    if requested in ("ringkasan", "summary"):
+        # Same routing as before: a question with no range is a follow-up.
+        if (parse_page_range(text, pages) is None and _looks_like_question(text)
+                and session.get("range")):
+            return "ask"
+        return "summary"
+
+    # "belajar": read the message.
+    if _QUIZ_TRIGGER_RE.search(text):
+        return "quiz"
+    # A running quiz only claims the kinds of messages a quiz expects. Without
+    # this, an old quiz session in the same chat swallowed "rangkum" (and a
+    # PDF sent with no words) and answered with the next question instead.
+    if _quiz_in_progress(session) and (
+        _QUIZ_ANSWER_RE.match(text) or _is_continue(text) or "jawaban" in text.lower()
+    ):
+        return "quiz"
+    if (parse_page_range(text, pages) is None and _looks_like_question(text)
+            and session.get("range")):
+        return "ask"
+    return "summary"
+
+
+def _is_continue(prompt: str) -> bool:
+    return bool(re.match(r"^\s*(?:lanjut(?:kan)?|next|lagi|terus|selanjutnya)\b",
+                         _strip_attachment_markup(prompt), re.I))
+
+
 def _last_user_message(body: dict, metadata: dict | None = None) -> str:
     """The user's own words, before Open WebUI wraps them in citations.
 
@@ -2484,7 +2558,15 @@ def _answer_letter(prompt: str) -> str:
 
 
 def _default_range(pages: list[Page]) -> tuple[int, int]:
+    """What to summarise when the learner names neither pages nor a section.
+
+    A short handout is summarised whole — asking a beginner to "pick a range"
+    on a 6-page PDF is friction for nothing. Long documents start at the first
+    pages and offer "lanjut" for the rest.
+    """
     body = _body_pages(pages)
+    if len(body) <= 12:
+        return body[0].number, body[-1].number
     return body[0].number, body[min(SUMMARY_GROUP_PAGES - 1, len(body) - 1)].number
 
 

@@ -371,3 +371,20 @@ perlu mencari nomor halamannya:
 - Nomor halaman tetap didahulukan: `ringkas hlm 9-11` selalu berarti halaman itu.
 - Kalau dokumen tidak memakai penomoran tersebut, sistem kembali ke perilaku
   biasa (rentang default), bukan menebak.
+
+## Cara pakai (tanpa hafal perintah)
+
+Cuma ada satu model: **LocalLearn · Belajar**. Niatnya dibaca dari pesan.
+
+| Yang kamu lakukan | Yang terjadi |
+| --- | --- |
+| Unggah PDF lalu kirim kosong | Langsung diringkas (dokumen ≤ 12 halaman diringkas utuh) |
+| Ketik `rangkum` / `ringkas` | Ringkasan bagian pertama |
+| Ketik `lanjut` | Lanjut ke halaman berikutnya |
+| Ketik `kuis` / `latihan` / `active recall` | Mulai latihan pilihan ganda |
+| Jawab `A` / `B` / `C` / `D` | Dinilai langsung, kunci + halaman sumber ditampilkan |
+| Tanya bebas ("kenapa itu penting?") | Dijawab dari materi yang tadi dibahas |
+| Klik chip di atas kolom tulis | Lanjut / Buat kuis / Jelaskan lagi / Cari di internet |
+
+Nomor halaman tetap bisa dipakai kalau mau presisi (`ringkas hlm 9-11`), dan
+judul bagian juga (`rangkum day 1-3`). Tidak wajib.

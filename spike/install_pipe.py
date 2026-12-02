@@ -79,8 +79,9 @@ def main() -> int:
     print(f"modes exposed: {[m['id'] for m in mine]}")
     print("names       :", [m.get("name") for m in mine])
 
-    ok = len(mine) == 2 and all(m["id"] in (f"{PIPE_ID}.ringkasan", f"{PIPE_ID}.kuis") for m in mine)
-    print("PASS both modes appear as separate models" if ok else "FAIL expected exactly 2 modes")
+    ok = len(mine) == 1 and mine[0]["id"] == f"{PIPE_ID}.belajar"
+    print("PASS one 'Belajar' model appears (intent read from the message)" if ok
+          else "FAIL expected exactly one model")
     return 0 if ok else 1
 
 

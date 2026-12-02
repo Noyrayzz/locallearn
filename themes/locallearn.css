@@ -414,3 +414,36 @@ html:not(.dark) #chat-input p.is-editor-empty::before {
 .ll-card-hint {
   color: #5a5266;
 }
+
+
+/* ---------- Chip saran di atas kolom tulis ---------- */
+
+.ll-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  max-width: 46rem;
+  margin: 0 auto 10px;
+  padding: 0 12px;
+  font-family: "LocalLearn Sans", ui-rounded, "Segoe UI", system-ui, sans-serif;
+}
+
+.ll-chip {
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid #cfe6df;
+  background: #ffffff;
+  color: var(--ll-brand-deep);
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, transform 140ms ease;
+  box-shadow: 0 4px 12px -10px rgb(50 46 61 / 50%);
+}
+
+.ll-chip:hover {
+  background: var(--ll-brand-soft);
+  transform: translateY(-1px);
+}

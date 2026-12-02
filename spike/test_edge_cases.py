@@ -99,12 +99,12 @@ def main() -> int:
 
     # 1. Scanned PDF -> OCR message, no traceback.
     scan = upload(tok, FIX / "scan.pdf")
-    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 1-2", scan)
+    out = ask(tok, f"{PIPE_ID}.belajar", "ringkas hlm 1-2", scan)
     check("scanned PDF refused", "scan" in out.lower() and "OCR" in out, out[:90])
 
     # 2. Roman-numeral front matter -> labels come from the PDF, not sheet index.
     labels = upload(tok, FIX / "labels.pdf")
-    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm i-ii", labels)
+    out = ask(tok, f"{PIPE_ID}.belajar", "ringkas hlm i-ii", labels)
     check("roman-numeral labels honoured", "i" in out.split("\n")[0] and "__ERR__" not in out,
           out.split("\n")[0][:70])
 
@@ -113,27 +113,27 @@ def main() -> int:
     chat = requests.post(f"{BASE}/api/v1/chats/new",
                          headers={"Authorization": f"Bearer {tok}"},
                          json={"chat": {"title": "recall", "messages": []}}, timeout=60).json().get("id", "")
-    out = ask(tok, f"{PIPE_ID}.kuis", "recall hlm 4-6", recall_pdf, chat_id=chat or None)
+    out = ask(tok, f"{PIPE_ID}.belajar", "recall hlm 4-6", recall_pdf, chat_id=chat or None)
     check("recall asks without options", "Soal 1/" in out and "A." not in out, out.split("\n")[0][:60])
-    out2 = ask(tok, f"{PIPE_ID}.kuis", "jawaban referensi", recall_pdf, chat_id=chat or None)
+    out2 = ask(tok, f"{PIPE_ID}.belajar", "jawaban referensi", recall_pdf, chat_id=chat or None)
     check("recall reference answer not graded by model",
           "Benar" not in out2 and "Salah" not in out2, out2.split("\n")[0][:70])
 
     # 4. A DOCX says which format it saw and how to fix it.
     docx_meta = {"id": "fake-docx", "filename": "Kisi_Kisi Sejarah Indonesia XI.docx",
                  "meta": {"content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}}
-    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 1-3", docx_meta)
+    out = ask(tok, f"{PIPE_ID}.belajar", "ringkas hlm 1-3", docx_meta)
     check("DOCX rejected by name, with a way out",
           "Word" in out and "PDF" in out and "Simpan" in out, out[:100])
 
     # 5. A range past the end says how many pages there are and what to type.
     short_pdf = upload(tok, FIX / "labels.pdf")
-    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 47-86", short_pdf)
+    out = ask(tok, f"{PIPE_ID}.belajar", "ringkas hlm 47-86", short_pdf)
     check("an impossible range still summarises, with a note",
           "# Ringkasan" in out and "seluruh dokumen" in out, out[:100])
 
     # 6. A summary states how much of the file it stands on.
-    out = ask(tok, f"{PIPE_ID}.ringkasan", "ringkas hlm 4-6", recall_pdf)
+    out = ask(tok, f"{PIPE_ID}.belajar", "ringkas hlm 4-6", recall_pdf)
     check("summary says how many pages it used",
           "Sumber:" in out and "halaman bertekst" in out, out.split("\n")[-3][:80])
 

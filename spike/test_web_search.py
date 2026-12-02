@@ -93,7 +93,7 @@ def main() -> int:
         pipe._OllamaClient = _StubClientFactory
         try:
             return await pipe.Pipe().pipe(
-                {"model": "pdf_study_pipe.ringkasan",
+                {"model": "pdf_study_pipe.belajar",
                  "messages": [{"role": "user", "content": "cari di internet dampak romusha"}]},
                 __metadata__={"chat_id": "web-test"}, __chat_id__="web-test",
             )

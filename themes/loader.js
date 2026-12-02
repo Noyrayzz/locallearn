@@ -50,9 +50,9 @@
    langsung mengirim, supaya nomor halamannya bisa disesuaikan dulu. */
 (() => {
   const CARDS = [
-    { icon: '📄', title: 'Ringkas materi', hint: 'Peta konsep, poin inti, istilah', prompt: 'ringkas hlm 1-3', tone: 'mint' },
-    { icon: '✏️', title: 'Latihan kuis', hint: 'Pilihan ganda + kunci & sumber', prompt: 'kuis hlm 1-3', tone: 'amber' },
-    { icon: '🧠', title: 'Active recall', hint: 'Diuji satu per satu, tanpa kunci', prompt: 'active recall hlm 1-3', tone: 'lilac' },
+    { icon: '📄', title: 'Ringkas materi', hint: 'Tanpa perlu sebut halaman', prompt: 'rangkum', tone: 'mint' },
+    { icon: '✏️', title: 'Latihan kuis', hint: 'Pilihan ganda + kunci', prompt: 'kuis', tone: 'amber' },
+    { icon: '🧠', title: 'Active recall', hint: 'Diuji satu per satu, tanpa kunci', prompt: 'active recall', tone: 'lilac' },
     { icon: '🌐', title: 'Kurang lengkap?', hint: 'Tambah penjelasan dari internet', prompt: 'tambahkan penjelasan dari internet', tone: 'sky' },
   ];
   const ID = 'll-quickstart';
@@ -136,10 +136,74 @@
     }
   };
 
+  /* Chip kontekstual di atas kolom tulis: pengguna tidak perlu tahu prompt.
+     "Lanjut" hanya muncul kalau jawaban terakhir memang menawarkannya. */
+  const CHIP_ID = 'll-chips';
+  const CHIPS = [
+    { label: 'Lanjut', prompt: 'lanjut', needsOffer: true },
+    { label: 'Buat kuis', prompt: 'kuis' },
+    { label: 'Jelaskan lagi', prompt: 'jelaskan lebih detail' },
+    { label: 'Cari di internet', prompt: 'cari di internet' },
+  ];
+
+  const lastAnswer = () => {
+    const blocks = Array.from(document.querySelectorAll('#messages-container [class*="markdown"], #messages-container .prose'));
+    return blocks.length ? (blocks[blocks.length - 1].innerText || '') : '';
+  };
+
+  const sendNow = (text) => {
+    const editor = document.querySelector('#chat-input');
+    if (!editor) return;
+    editor.focus();
+    document.execCommand('insertText', false, text);
+    setTimeout(() => {
+      const button = document.querySelector('#send-message-button');
+      if (button) button.click();
+    }, 150);
+  };
+
+  const syncChips = () => {
+    const existing = document.getElementById(CHIP_ID);
+    const editor = document.querySelector('#chat-input');
+    const answer = lastAnswer();
+    const inChat = location.pathname.startsWith('/c/') || answer.length > 0;
+    if (!editor || !inChat) {
+      if (existing) existing.remove();
+      return;
+    }
+    const wanted = CHIPS.filter((c) => !c.needsOffer || /ketik\s+\*?\*?lanjut/i.test(answer));
+    if (!wanted.length) {
+      if (existing) existing.remove();
+      return;
+    }
+    if (existing) {
+      // Refresh only when the set of chips changed.
+      if (existing.dataset.count === String(wanted.length)) return;
+      existing.remove();
+    }
+    const row = document.createElement('div');
+    row.id = CHIP_ID;
+    row.dataset.count = String(wanted.length);
+    row.className = 'll-chips';
+    for (const chip of wanted) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'll-chip';
+      btn.textContent = chip.label;
+      btn.addEventListener('click', () => sendNow(chip.prompt));
+      row.appendChild(btn);
+    }
+    const composer = document.getElementById('message-input-container');
+    if (composer && composer.parentElement) {
+      composer.parentElement.insertBefore(row, composer);
+    }
+  };
+
   const start = () => {
     sync();
     greet();
-    new MutationObserver(() => { sync(); greet(); }).observe(document.body, {
+    syncChips();
+    new MutationObserver(() => { sync(); greet(); syncChips(); }).observe(document.body, {
       childList: true,
       subtree: true,
     });
