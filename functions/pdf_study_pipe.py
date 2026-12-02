@@ -1631,7 +1631,14 @@ class Pipe:
     class Valves(BaseModel):
         OLLAMA_BASE_URL: str = Field(default="http://localhost:11434")
         MODEL: str = Field(default="qwen3:4b-instruct-2507-q4_K_M")
-        NUM_CTX: int = Field(default=4096, description="Context window per call (FR-12)")
+        NUM_CTX: int = Field(
+            default=8192,
+            description=(
+                "Jendela konteks per panggilan (FR-12). 8192 memuat 3 halaman "
+                "materi padat tanpa dipotong dan menambah ~0,7 GB RAM; turunkan "
+                "ke 4096 kalau mesinnya cuma 4–6 GB."
+            ),
+        )
         CACHE_DIR: str = Field(default="", description="Empty = ~/.locallearn")
         UPLOAD_ROOT: str = Field(
             default="",

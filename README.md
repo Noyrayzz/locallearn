@@ -236,7 +236,7 @@ uv pip install --python .venv/Scripts/python.exe pip
 ```
 
 **Model lambat atau mesin nge-lag.**
-Turunkan `NUM_CTX` di Admin Panel > Functions > LocalLearn > Valves (4096 → 3072),
+Turunkan `NUM_CTX` di Admin Panel > Functions > LocalLearn > Valves (8192 → 4096),
 atau pakai rentang halaman yang lebih pendek. RAM puncak terukur ~3.2 GB untuk
 model saja; Open WebUI menambah ~0.5–1 GB.
 

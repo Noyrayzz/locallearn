@@ -79,6 +79,15 @@ def main() -> int:
     check("a 9-page range keeps every prompt inside the window",
           max(client.prompts) <= 4096, f"{len(client.prompts)} calls, max {max(client.prompts)} tokens")
 
+    # The shipped default must hold three dense pages without trimming.
+    default_ctx = pipe.Pipe().valves.NUM_CTX
+    check("the default context window is at least 8192", default_ctx >= 8192, str(default_ctx))
+    reply, client = run(default_ctx, dense)
+    check("3 dense pages fit the default window with room to spare",
+          max(client.prompts) <= default_ctx, f"max prompt {max(client.prompts)} of {default_ctx}")
+    check("at the default window nothing has to be cut",
+          "dipotong" not in reply, reply[:60])
+
     # A tiny window must fail with advice, not a JSON error.
     reply, _client = run(512, dense)
     check("a window too small for the task is reported plainly",

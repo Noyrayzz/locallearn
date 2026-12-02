@@ -286,3 +286,27 @@ pengguna harus ditangkap dan dikembalikan sebagai string.
    dan tambahkan smoke test yang benar-benar start server di Windows.
 8. G-1: tetapkan ukuran sampel audit manual dan pembagian per bahasa sebelum
    mengklaim 90%.
+
+
+## Pembaruan: `num_ctx` 8192 (Feb 2026)
+
+Nilai awal 4096 diukur lagi dan terlalu kecil untuk materi nyata: tiga halaman
+buku padat menghasilkan prompt ~5800 token, sehingga Ollama menolak dengan 400
+(`request exceeds the available context size`). Nilai awal dinaikkan ke **8192**.
+
+Biaya RAM terukur (hardware-independent — bobot dan KV sama di mesin mana pun):
+
+| `num_ctx` | RSS model + Ollama |
+| --- | --- |
+| 4096 | 3,2 GB |
+| 8192 | 3,9 GB |
+| 12288 | 4,5 GB |
+| 16384 | 5,1 GB |
+
+Jadi ~175 MB per 1024 token. Pada 8192, anggaran target (Ollama + Open WebUI +
+model ≤ 6,5 GB) masih terpenuhi: 3,9 GB model + ~0,6–0,9 GB Open WebUI +
+~0,3 GB OS ≈ 4,8–5,1 GB puncak.
+
+Pengaman tambahan: setiap prompt dihitung terhadap `num_ctx` (sistem + template +
+dokumen + jatah jawaban). Kalau satu halaman tetap lebih besar dari jendela, teks
+dipotong di batas kalimat dan ringkasannya menyebut halaman mana yang dipotong.
