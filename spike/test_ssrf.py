@@ -111,6 +111,53 @@ def main() -> int:
               f"{type(exc).__name__} after {elapsed:.1f}s")
     srv2.shutdown()
 
+    # A malformed href must not abort the whole search page.
+    check("a malformed href is dropped, not raised", pipe._ddg_unwrap("http://[abc/") == "")
+
+    # A private target may be refused for fetching, and must not be offered as a link.
+    check("a private target is not offered as a citation",
+          not pipe._renderable_url("http://127.0.0.1:8080/admin")
+          and not pipe._renderable_url("http://localhost/x")
+          and pipe._renderable_url("https://www.kompas.com/x"))
+    rendered = pipe._render_web_answer("q", "jawaban [1]", [
+        {"title": "admin lokal", "url": "http://127.0.0.1:8080/admin"},
+        {"title": "sumber publik", "url": "https://www.kompas.com/x"},
+    ])
+    check("the source list skips the private one",
+          "127.0.0.1" not in rendered and "kompas.com" in rendered, rendered.splitlines()[-1][:60])
+
+    # Corrupted or half-written cache entries cannot break the request.
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = pipe.Pipe()
+        engine.valves.CACHE_DIR = tmp
+        real_search = pipe._web_search
+        pipe._web_search = lambda *a, **k: ([], "no results")
+        try:
+            from test_web_search import FAKE_RESULTS
+
+            calls = {"n": 0}
+
+            def counting(*a, **k):
+                calls["n"] += 1
+                return FAKE_RESULTS, ""
+
+            pipe._web_search = counting
+            import json as _json
+
+            key = pipe._cache_key("dampak romusha", "web", "v1")
+            cache_file = pathlib.Path(tmp) / f"{key}.json"
+            for broken in ({"ts": "not-a-number", "results": FAKE_RESULTS},
+                           {"ts": 0, "results": "not-a-list"},
+                           {"ts": 0, "results": [{"title": "tanpa url"}]}):
+                cache_file.write_text(_json.dumps(broken), encoding="utf-8")
+                got, err = engine._search_cached("dampak romusha")
+                check(f"a corrupted cache entry is ignored ({str(broken)[:22]}…)",
+                      list(got) == list(FAKE_RESULTS) and not err, f"{len(got)} results")
+        finally:
+            pipe._web_search = real_search
+
     passed = sum(1 for ok, _, _ in results if ok)
     print(f"\n{passed}/{len(results)} redirect checks passed")
     return 0 if passed == len(results) else 1

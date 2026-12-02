@@ -1196,8 +1196,15 @@ def _http_get(url: str, timeout: int, allow_private: bool = False) -> str:
         # The name was resolved before connecting; check the address we actually
         # reached, so a DNS answer that changes between the two is caught.
         peer = _peer_address(response)
-        if peer and not allow_private and not _is_public_ip(peer):
-            raise OSError("connection landed on a non-public address")
+        if not allow_private:
+            if peer:
+                if not _is_public_ip(peer):
+                    raise OSError("connection landed on a non-public address")
+            elif not _is_public_url(url):
+                # Peer unreadable on this stack: fall back to the name, so an
+                # unknown address is never treated as permission.
+                _trace({"event": "peer_unknown", "url": url[:120]})
+                raise OSError("could not verify the remote address")
         try:
             declared = int(response.headers.get("Content-Length") or 0)
         except ValueError:
@@ -1306,8 +1313,11 @@ def _clean_url(url: str) -> str:
 
 def _ddg_unwrap(href: str) -> str:
     """DuckDuckGo wraps results as /l/?uddg=<encoded>; unwrap to the real URL."""
-    href = html.unescape(href)
-    parsed = urllib.parse.urlparse(href)
+    href = html.unescape(str(href or ""))
+    try:
+        parsed = urllib.parse.urlparse(href)
+    except ValueError:
+        return ""
     host = (parsed.hostname or "").lower()
     if (host == "duckduckgo.com" or host.endswith(".duckduckgo.com")) and parsed.path.startswith("/l/"):
         target = urllib.parse.parse_qs(parsed.query).get("uddg")
@@ -1394,6 +1404,8 @@ def _enrich_results(results: list[dict], timeout: int, limit: int = 2) -> list[d
     enriched = []
     fetched = 0
     for result in results:
+        if not isinstance(result, dict) or not result.get("url"):
+            continue
         item = dict(result)
         if fetched < limit and len(item.get("snippet") or "") < 120:
             text = _page_text(item["url"], timeout)
@@ -1402,6 +1414,31 @@ def _enrich_results(results: list[dict], timeout: int, limit: int = 2) -> list[d
                 fetched += 1
         enriched.append(item)
     return enriched
+
+
+def _renderable_url(url: str) -> bool:
+    """A citation may be clicked, so keep private targets out of the list.
+
+    Structural check only (no DNS): the fetch path already refuses to read these,
+    this just stops the answer from offering the link.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().strip(".")
+    if host in ("localhost", "localhost.localdomain", "ip6-localhost"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return True  # a hostname; the fetch path does the DNS check
+    return not (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+    )
 
 
 def _render_web_answer(question: str, answer: str, results: list[dict]) -> str:
@@ -1416,9 +1453,13 @@ def _render_web_answer(question: str, answer: str, results: list[dict]) -> str:
         "",
         "**Sumber:**",
     ]
-    for index, result in enumerate(results, 1):
-        title = _safe_inline(result["title"], 120)
-        lines.append(f"{index}. [{title}]({result['url']})")
+    listed = 0
+    for result in results:
+        if not _renderable_url(str(result.get("url") or "")):
+            continue
+        listed += 1
+        title = _safe_inline(str(result.get("title") or result["url"]), 120)
+        lines.append(f"{listed}. [{title}]({result['url']})")
     return "\n".join(lines)
 
 
@@ -1645,9 +1686,16 @@ class Pipe:
         normalized = re.sub(r"\s+", " ", query.strip().lower())
         key = _cache_key(normalized, "web", "v1")
         cached = _cache_get(self.valves.CACHE_DIR, key)
-        if isinstance(cached, dict) and cached.get("results"):
-            if time.time() - float(cached.get("ts") or 0) < WEB_CACHE_TTL:
-                return cached["results"], ""
+        if isinstance(cached, dict):
+            try:
+                fresh = time.time() - float(cached.get("ts") or 0) < WEB_CACHE_TTL
+            except (TypeError, ValueError):
+                fresh = False
+            results = cached.get("results")
+            if fresh and isinstance(results, list) and all(
+                isinstance(item, dict) and item.get("url") for item in results
+            ):
+                return results, ""
         results, error = _web_search(
             query, self.valves.SEARXNG_URL, self.valves.MAX_WEB_RESULTS,
             self.valves.SEARCH_TIMEOUT,
