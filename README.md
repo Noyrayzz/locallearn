@@ -322,3 +322,27 @@ smoke test → edge cases. Rilis hanya kalau semuanya lulus.
 ## Lisensi
 
 MIT.
+
+## Tampilan (tema Belajar Ceria)
+
+Antarmuka dibuat ramah untuk pelajar dan orang tua: terang, hangat, membulat,
+huruf lebih besar, dan empat kartu kegiatan di layar awal.
+
+- **Tanpa fork.** Dipasang lewat dua hook resmi Open WebUI yang memang kosong:
+  `static/custom.css` dan `static/loader.js` (keduanya dimuat `frontend/index.html`).
+- `themes/locallearn.css` — palet hangat, komposer membulat, pil mode berwarna,
+  kontras teks sekunder dinaikkan, target sentuh lebih besar.
+- `themes/loader.js` — menjaga tema terang sebagai default (pilihan gelap
+  pengguna tetap dihormati), sapaan dan placeholder berbahasa Indonesia, serta
+  kartu mulai-cepat yang mengisi prompt saat diklik. Kartu hilang di dalam chat.
+- `themes/fonts/` — Nunito (SIL OFL, lisensi ikut disalin) dibundle lokal,
+  jadi tampilan tidak mengambil apa pun dari internet.
+
+```bash
+python scripts/install_theme.py      # pasang / perbarui tema, idempoten
+python scripts/apply_branding.py     # kartu saran bawaan untuk akun tanpa riwayat
+python spike/test_theme.py           # 9 pemeriksaan berkas tema
+```
+
+Kedua skrip `run` memanggil `install_theme.py` otomatis. Setelah memasang,
+muat ulang halaman dengan Ctrl+Shift+R. Contoh hasil: `docs/theme-home.png`.

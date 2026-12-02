@@ -1,0 +1,416 @@
+/* LocalLearn — tema "Belajar Ceria".
+   Dimuat oleh Open WebUI lewat /static/custom.css (hook resmi, bukan fork).
+   Sasaran: pelajar dan orang tua. Terang, hangat, membulat, target sentuh besar,
+   huruf Nunito yang dibundle lokal supaya tetap 100% offline. */
+
+@font-face {
+  font-family: "LocalLearn Sans";
+  src: url("/static/locallearn/nunito.woff2") format("woff2");
+  font-weight: 200 1000;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --ll-paper: #fbf4ea;
+  --ll-surface: #ffffff;
+  --ll-ink: #322e3d;
+  --ll-muted: #6c6478;
+  --ll-brand: #14776a;
+  --ll-brand-deep: #0e5a50;
+  --ll-brand-soft: #e2f3ee;
+  --ll-accent: #d9822b;
+  --ll-accent-soft: #fdf0dd;
+  --ll-sky-soft: #e9f1fc;
+  --ll-lilac-soft: #f0eafa;
+  --ll-rose: #c94f6d;
+  --ll-line: #ecdfcd;
+  --ll-radius: 18px;
+}
+
+/* Palet netral Open WebUI dihangatkan. Hanya untuk mode terang: mode gelap
+   dibiarkan memakai palet aslinya agar tetap terbaca. */
+html:not(.dark) {
+  --color-base-50: #fbf4ea;
+  --color-base-100: #f4e9da;
+  --color-base-200: #eddfcc;
+  --color-base-300: #dccbb4;
+  --color-base-400: #8d7c6b;
+  --color-base-500: #6f6255;
+  --color-base-600: #6b5f52;
+  --color-base-700: #4a4139;
+  --color-base-800: #3a332e;
+  --color-base-900: #2e2823;
+  --color-base-950: #241f1b;
+}
+
+/* ---------- Kertas dan huruf ---------- */
+
+html:not(.dark) body {
+  font-family: "LocalLearn Sans", ui-rounded, "Segoe UI", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--ll-ink);
+  background-color: var(--ll-paper);
+  background-image:
+    radial-gradient(60rem 32rem at 88% -12%, #e2f3ee 0%, transparent 62%),
+    radial-gradient(46rem 26rem at -8% 0%, #f0eafa 0%, transparent 60%);
+  background-attachment: scroll;
+}
+
+html:not(.dark) .prose,
+html:not(.dark) .ProseMirror,
+html:not(.dark) #chat-input {
+  font-family: inherit;
+  font-size: 1.06rem;
+  line-height: 1.75;
+  color: var(--ll-ink);
+}
+
+/* ---------- Sidebar: rak buku yang rapi ---------- */
+
+html:not(.dark) #sidebar {
+  background: var(--ll-surface);
+  border-right: 1px solid var(--ll-line);
+  border-radius: 0 var(--ll-radius) var(--ll-radius) 0;
+}
+
+html:not(.dark) #sidebar-chat-item {
+  border-radius: 14px;
+  margin-bottom: 2px;
+}
+
+html:not(.dark) #sidebar-chat-item:hover,
+html:not(.dark) #sidebar-new-chat-button:hover {
+  background: var(--ll-brand-soft);
+}
+
+/* ---------- Kartu input: tempat menulis yang jelas ---------- */
+
+html:not(.dark) #chat-input-container,
+html:not(.dark) form:has(#chat-input) > div {
+  border-radius: 26px !important;
+}
+
+html:not(.dark) #chat-input {
+  padding: 6px 2px;
+}
+
+html:not(.dark) #chat-input::before {
+  color: var(--ll-muted);
+}
+
+/* Tombol kirim dan tombol utama: hijau belajar, besar, jelas. */
+html:not(.dark) #send-message-button,
+html:not(.dark) button.bg-base-900,
+html:not(.dark) button[class*="bg-black"] {
+  background: var(--ll-brand) !important;
+  color: #fff !important;
+  border-radius: 999px;
+}
+
+html:not(.dark) #send-message-button:hover {
+  background: var(--ll-brand-deep) !important;
+}
+
+/* Target sentuh minimal 40px supaya nyaman di tablet dan untuk orang tua. */
+html:not(.dark) button {
+  min-height: 34px;
+  border-radius: 12px;
+}
+
+html:not(.dark) #sidebar-open-button,
+html:not(.dark) #sidebar-new-chat-button {
+  border-radius: 14px;
+}
+
+/* ---------- Gelembung percakapan ---------- */
+
+html:not(.dark) #messages-container .prose {
+  max-width: 62ch;
+}
+
+/* Jawaban LocalLearn: kartu putih lembut dengan aksen hijau di kiri. */
+html:not(.dark) .markdown-prose,
+html:not(.dark) #response-content-container {
+  border-radius: var(--ll-radius);
+}
+
+html:not(.dark) blockquote {
+  background: var(--ll-accent-soft);
+  border-left: 4px solid var(--ll-accent);
+  border-radius: 0 14px 14px 0;
+  padding: 10px 16px;
+  color: #6b4a1f;
+  font-style: normal;
+}
+
+html:not(.dark) .prose h1,
+html:not(.dark) .prose h2,
+html:not(.dark) .prose h3 {
+  color: var(--ll-brand-deep);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+html:not(.dark) .prose strong {
+  color: var(--ll-brand-deep);
+  font-weight: 700;
+}
+
+html:not(.dark) .prose table {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--ll-line);
+}
+
+html:not(.dark) .prose thead {
+  background: var(--ll-brand-soft);
+}
+
+html:not(.dark) .prose th {
+  color: var(--ll-brand-deep);
+  font-weight: 700;
+}
+
+html:not(.dark) .prose tr:nth-child(even) {
+  background: #fdf9f3;
+}
+
+/* Kode dan kutipan sumber tetap mudah disalin. */
+html:not(.dark) code {
+  background: var(--ll-lilac-soft);
+  border-radius: 6px;
+  padding: 1px 5px;
+}
+
+/* ---------- Sapaan dan judul ---------- */
+
+html:not(.dark) h1,
+html:not(.dark) h2 {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* ---------- Gulir yang halus ---------- */
+
+html:not(.dark) ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html:not(.dark) ::-webkit-scrollbar-thumb {
+  background: #e0d2bf;
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+html:not(.dark) ::-webkit-scrollbar-thumb:hover {
+  background: #cbb89f;
+  background-clip: content-box;
+}
+
+/* Fokus terlihat jelas untuk navigasi keyboard. */
+html:not(.dark) :focus-visible {
+  outline: 3px solid #7fc6ba;
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+
+
+/* ---------- Warna yang benar-benar terasa ---------- */
+
+/* Komposer: kartu putih besar dengan batas lembut, menyala hijau saat diketik. */
+html:not(.dark) #message-input-container {
+  background: var(--ll-surface);
+  border: 2px solid var(--ll-line) !important;
+  border-radius: 26px !important;
+  box-shadow: 0 10px 30px -12px rgb(20 119 106 / 22%);
+}
+
+html:not(.dark) #message-input-container:focus-within {
+  border-color: #7fc6ba !important;
+  box-shadow: 0 12px 34px -12px rgb(20 119 106 / 35%);
+}
+
+/* Pemilih mode: pil hijau supaya "sedang di mode apa" selalu jelas. */
+html:not(.dark) #message-input-container button.focus-ring {
+  background: var(--ll-brand-soft);
+  color: var(--ll-brand-deep);
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.95rem;
+}
+
+/* Ikon kecil di komposer jangan terlalu pucat. */
+html:not(.dark) #message-input-container button {
+  color: #5d5468;
+}
+
+/* Tombol bulat gelap (kirim / suara) jadi hijau belajar. */
+html:not(.dark) #message-input-container button.rounded-full {
+  background: var(--ll-brand) !important;
+  color: #fff !important;
+}
+
+/* Sapaan: besar, hangat, dan tidak kaku. */
+html:not(.dark) h1 {
+  color: var(--ll-brand-deep);
+}
+
+/* Kartu saran di layar awal: pastel bergantian, sedikit terangkat saat hover. */
+html:not(.dark) [class*="suggestion"] button,
+html:not(.dark) button:has(> .line-clamp-3) {
+  background: var(--ll-surface);
+  border: 1px solid var(--ll-line);
+  border-radius: 20px !important;
+  box-shadow: 0 4px 14px -8px rgb(50 46 61 / 25%);
+}
+
+html:not(.dark) button:has(> .line-clamp-3):nth-child(4n + 1) {
+  background: var(--ll-brand-soft);
+}
+
+html:not(.dark) button:has(> .line-clamp-3):nth-child(4n + 2) {
+  background: var(--ll-accent-soft);
+}
+
+html:not(.dark) button:has(> .line-clamp-3):nth-child(4n + 3) {
+  background: var(--ll-lilac-soft);
+}
+
+html:not(.dark) button:has(> .line-clamp-3):nth-child(4n + 4) {
+  background: var(--ll-sky-soft);
+}
+
+/* Bilah samping diberi sedikit warna, bukan abu datar. */
+html:not(.dark) nav:has(#sidebar-new-chat-button) {
+  background: linear-gradient(180deg, #f3faf7 0%, #fdf8f1 70%);
+}
+
+
+/* ---------- Kartu mulai-cepat (dipasang oleh loader.js) ---------- */
+
+.ll-quickstart {
+  max-width: 46rem;
+  margin: 22px auto 0;
+  padding: 0 12px;
+  font-family: "LocalLearn Sans", ui-rounded, "Segoe UI", system-ui, sans-serif;
+}
+
+.ll-quickstart-label {
+  text-align: center;
+  color: var(--ll-muted);
+  font-size: 0.98rem;
+  margin-bottom: 14px;
+}
+
+.ll-quickstart-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ll-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: 14px 16px;
+  min-height: 104px;
+  border-radius: 20px;
+  border: 1px solid rgb(50 46 61 / 8%);
+  cursor: pointer;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+  box-shadow: 0 6px 16px -12px rgb(50 46 61 / 40%);
+}
+
+.ll-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 24px -14px rgb(50 46 61 / 45%);
+}
+
+.ll-card-mint { background: var(--ll-brand-soft); }
+.ll-card-amber { background: var(--ll-accent-soft); }
+.ll-card-lilac { background: var(--ll-lilac-soft); }
+.ll-card-sky { background: var(--ll-sky-soft); }
+
+.ll-card-icon {
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.ll-card-title {
+  font-weight: 800;
+  font-size: 1.02rem;
+  color: var(--ll-ink);
+}
+
+.ll-card-hint {
+  font-size: 0.86rem;
+  line-height: 1.4;
+  color: var(--ll-muted);
+}
+
+
+/* Empat kartu harus muat di layar laptop kecil, bukan terpotong di bawah. */
+@media (max-width: 900px) {
+  .ll-quickstart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.ll-quickstart { margin-top: 14px; }
+.ll-card { min-height: 96px; }
+
+/* Sapaan dan subjudul sambutan. */
+.ll-greeting-sub {
+  text-align: center;
+  color: var(--ll-muted);
+  font-size: 1.02rem;
+  margin-top: 6px;
+}
+
+html:not(.dark) .ll-greeting {
+  color: var(--ll-brand-deep);
+}
+
+/* Ikon dan teks sekunder jangan terlalu pucat untuk mata orang tua. */
+html:not(.dark) nav button,
+html:not(.dark) nav a {
+  color: #574f63;
+}
+
+html:not(.dark) #sidebar {
+  color: #453e50;
+}
+
+/* Nama mode tidak lagi terpotong jadi teka-teki. */
+html:not(.dark) #message-input-container button.focus-ring {
+  max-width: none !important;
+  font-size: 0.92rem;
+}
+
+/* Ruang sambutan dirapatkan supaya kartu terlihat tanpa menggulir. */
+html:not(.dark) div:has(> .ll-greeting) {
+  padding-top: 2rem !important;
+  padding-bottom: 1rem !important;
+}
+
+
+/* Placeholder tiptap ditulis dari properti editor, bukan atribut yang bisa
+   diganti dari luar, jadi teksnya dioverride di sini agar tetap Indonesia. */
+html:not(.dark) #chat-input.is-empty::before,
+html:not(.dark) #chat-input p.is-empty::before,
+html:not(.dark) #chat-input p.is-editor-empty::before {
+  content: "Unggah PDF dulu, lalu tulis misalnya: ringkas hlm 1-3" !important;
+  color: #7a7089;
+}
+
+/* Teks sekunder dinaikkan kontrasnya untuk mata orang tua. */
+.ll-greeting-sub,
+.ll-quickstart-label,
+.ll-card-hint {
+  color: #5a5266;
+}
