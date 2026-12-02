@@ -73,6 +73,50 @@ Dua hal yang perlu kamu tahu soal mode ini:
 
 ---
 
+## Windows: native atau WSL?
+
+**Pakai native** (`install-windows.bat`). Itu jalur utama dan yang diuji.
+
+Alasannya bukan selera, tapi RAM — dan RAM adalah batasan produk ini:
+
+| | Native | WSL2 |
+| --- | --- | --- |
+| Windows sendiri | ~2,5–3 GB | ~2,5–3 GB |
+| Kernel/VM tambahan | — | VM Linux penuh + page cache sendiri |
+| Aplikasi (WebUI + Ollama + model) | ~3,3–4 GB | sama, tapi di dalam VM |
+| Sisa untuk browser/tugas lain | ~1,5–2 GB | ~0,5–1 GB |
+
+WSL2 default memakai 50% RAM host sebagai plafon dan **tidak segera
+mengembalikannya** ke Windows (`autoMemoryReclaim` membantu, tapi malas). Di
+laptop 8 GB hasilnya: Windows + VM saling dorong ke swap, dan laptop pelajar
+justru lebih lambat daripada native. Contoh nyata dari mesin pengembangan
+(15,7 GB): `~/.wslconfig` di sana berisi `memory=10GB` — angka itu akan
+mematikan laptop 8 GB.
+
+Kalau kamu tetap mau WSL (misalnya sudah hidup di dalamnya), setel dulu:
+
+```ini
+# %USERPROFILE%\.wslconfig
+[wsl2]
+memory=4GB
+swap=2GB
+processors=4
+
+[experimental]
+autoMemoryReclaim=gradual
+```
+
+lalu `wsl --shutdown`, baru jalankan `bash scripts/install-linux-mac.sh` di
+dalam distro. Skrip Linux-nya POSIX murni (tidak ada bagian khusus Windows),
+jadi jalan apa adanya.
+
+Yang perlu kamu tahu kalau memilih WSL: server harus diakses dari browser
+Windows lewat `http://localhost:8080` (WSL2 meneruskan localhost), dan folder
+data sebaiknya di dalam filesystem Linux (`~/.locallearn`), bukan di `/mnt/c`,
+karena akses `/mnt/c` lambat dan mengubah izin file.
+
+---
+
 ## Penggunaan
 
 1. Pilih model **LocalLearn · Ringkasan Bertahap** atau **LocalLearn · Kuis &
