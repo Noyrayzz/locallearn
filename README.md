@@ -346,3 +346,16 @@ python spike/test_theme.py           # 9 pemeriksaan berkas tema
 
 Kedua skrip `run` memanggil `install_theme.py` otomatis. Setelah memasang,
 muat ulang halaman dengan Ctrl+Shift+R. Contoh hasil: `docs/theme-home.png`.
+
+## Percakapan lanjutan (follow-up)
+
+Setelah ringkasan atau kuis, kamu bisa langsung bertanya tanpa mengunggah PDF lagi
+— misalnya "kenapa itu penting?" atau "jelaskan bagian itu lebih detail". Aturannya:
+
+- Pertanyaan dijawab dari **halaman yang tadi dipelajari** (rentang yang sama) plus
+  ringkasan/soal sebelumnya, dan baris `Sumber:` tetap ditempel kode.
+- Kalau menulis rentang baru ("ringkas hlm 5-7"), itu tetap ringkasan baru.
+- Di mode Kuis, menjawab "A" tetap jawaban kuis; pertanyaan seperti "kenapa nomor 3 B?"
+  dijawab dari soal yang sedang berjalan.
+- PDF dan rentangnya diingat per percakapan di `~/.locallearn/sessions/`. Kalau file
+  unggahannya dihapus, pesan berikutnya minta unggah ulang.
