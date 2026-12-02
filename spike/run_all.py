@@ -34,6 +34,7 @@ STEPS = [
     ("security regressions", ["spike/test_security.py"]),
     ("web search", ["spike/test_web_search.py"]),
     ("network guard", ["spike/test_ssrf.py"]),
+    ("context window", ["spike/test_context.py"]),
 ]
 
 
