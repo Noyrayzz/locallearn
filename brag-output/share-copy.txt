@@ -1,0 +1,2 @@
+LocalLearn kini siap dipakai: asisten belajar PDF 100% offline untuk laptop 8 GB tanpa GPU.
+Ringkas materi bertahap, latihan kuis, dan active recall — dengan nomor halaman dan kutipan yang ditempel oleh kode, bukan dikarang model.

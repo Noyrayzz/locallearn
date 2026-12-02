@@ -14,6 +14,15 @@ Dibangun di atas [Ollama](https://ollama.com) + [Open WebUI](https://openwebui.c
 
 ---
 
+## Demo
+
+[![Tonton demo LocalLearn](brag-output/video.jpg)](brag-output/video.mp4)
+
+Video 20 detik, 1080p: hook → layar awal → ringkasan dengan sitasi terverifikasi →
+kuis dengan kunci — semuanya dari aplikasi yang berjalan di `localhost`.
+
+---
+
 ## Kenapa
 
 Alat AI yang ada butuh internet, RAM besar, atau jawabannya sulit dicek ke halaman

@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 spike/artifacts/
 spike/fixtures/
+node_modules/
+.hyperframes/*.mp4
+brag-output/composition/.hyperframes/artifacts/

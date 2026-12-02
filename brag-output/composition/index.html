@@ -1,0 +1,962 @@
+<!doctype html>
+<html lang="id" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>LocalLearn — Brag Video</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "LocalLearn Sans";
+        src: url("assets/fonts/nunito.woff2") format("woff2");
+        font-weight: 200 1000;
+        font-style: normal;
+        font-display: block;
+      }
+
+      :root {
+        --ll-paper: #fbf4ea;
+        --ll-surface: #ffffff;
+        --ll-ink: #322e3d;
+        --ll-muted: #554d60;
+        --ll-brand: #14776a;
+        --ll-brand-deep: #0e5a50;
+        --ll-brand-soft: #e2f3ee;
+        --ll-accent: #d9822b;
+        --ll-accent-ink: #6b3b08;
+        --ll-accent-soft: #fdf0dd;
+        --ll-sky-soft: #e9f1fc;
+        --ll-lilac-soft: #f0eafa;
+        --ll-line: #ecdfcd;
+        --font-display: "LocalLearn Sans", sans-serif;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--ll-paper);
+        color: var(--ll-ink);
+        font-family: var(--font-display);
+      }
+
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--ll-paper);
+      }
+
+      /* Ambient paper glows (subtle music-synced breath) */
+      .bg-glow-mint {
+        position: absolute;
+        top: -220px;
+        right: -140px;
+        width: 1120px;
+        height: 760px;
+        border-radius: 50%;
+        background: radial-gradient(circle, #d6efe7 0%, rgba(226, 243, 238, 0) 70%);
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .bg-glow-lilac {
+        position: absolute;
+        top: -180px;
+        left: -180px;
+        width: 960px;
+        height: 680px;
+        border-radius: 50%;
+        background: radial-gradient(circle, #eadff9 0%, rgba(240, 234, 250, 0) 70%);
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .bg-glow-amber {
+        position: absolute;
+        bottom: -260px;
+        left: 380px;
+        width: 1160px;
+        height: 540px;
+        border-radius: 50%;
+        background: radial-gradient(circle, #fbead1 0%, rgba(253, 240, 221, 0) 72%);
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .clip {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+        z-index: 1;
+      }
+
+      .scene {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 72px 110px;
+      }
+
+      /* ---------------- SCENE 1: HOOK ---------------- */
+      .s1-eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 24px;
+        border-radius: 999px;
+        background: var(--ll-brand-soft);
+        color: var(--ll-brand-deep);
+        font-size: 24px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        margin-bottom: 36px;
+        border: 2px solid #c3e4da;
+      }
+
+      .s1-headline {
+        font-size: 96px;
+        font-weight: 900;
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+        text-align: center;
+        color: var(--ll-ink);
+        max-width: 1520px;
+        margin-bottom: 28px;
+      }
+
+      .s1-headline .accent {
+        color: var(--ll-brand);
+      }
+
+      .s1-sub {
+        font-size: 36px;
+        font-weight: 600;
+        color: var(--ll-muted);
+        text-align: center;
+        max-width: 1100px;
+        margin-bottom: 52px;
+      }
+
+      .s1-pills {
+        display: flex;
+        gap: 24px;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .spec-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        padding: 18px 34px;
+        border-radius: 999px;
+        background: var(--ll-surface);
+        border: 2px solid var(--ll-line);
+        box-shadow: 0 10px 28px rgba(50, 46, 61, 0.07);
+        font-size: 28px;
+        font-weight: 800;
+        color: var(--ll-ink);
+      }
+
+      .spec-pill .dot {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--ll-brand);
+      }
+
+      /* ---------------- SCENE 2: UI HOME + UPLOAD ---------------- */
+      .browser-frame {
+        position: relative;
+        width: 1560px;
+        height: 890px;
+        background: var(--ll-paper);
+        border-radius: 28px;
+        border: 3px solid var(--ll-line);
+        box-shadow: 0 28px 70px rgba(50, 46, 61, 0.12);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .browser-topbar {
+        height: 60px;
+        background: var(--ll-surface);
+        border-bottom: 2px solid var(--ll-line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 28px;
+      }
+
+      .traffic-dots {
+        display: flex;
+        gap: 10px;
+      }
+
+      .traffic-dots span {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--ll-line);
+      }
+
+      .url-pill {
+        background: var(--ll-paper);
+        border: 1.5px solid var(--ll-line);
+        border-radius: 999px;
+        padding: 6px 26px;
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--ll-muted);
+      }
+
+      .model-tag {
+        background: var(--ll-brand-soft);
+        color: var(--ll-brand-deep);
+        padding: 6px 18px;
+        border-radius: 999px;
+        font-size: 18px;
+        font-weight: 800;
+      }
+
+      .home-body {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 40px 80px;
+        position: relative;
+      }
+
+      .home-greeting {
+        font-size: 54px;
+        font-weight: 900;
+        color: var(--ll-brand-deep);
+        letter-spacing: -0.02em;
+        margin-bottom: 12px;
+        text-align: center;
+      }
+
+      .home-sub {
+        font-size: 25px;
+        font-weight: 600;
+        color: var(--ll-muted);
+        text-align: center;
+        margin-bottom: 36px;
+      }
+
+      .composer-box {
+        width: 1120px;
+        background: var(--ll-surface);
+        border: 2.5px solid #9bd5c9;
+        border-radius: 28px;
+        padding: 20px 26px;
+        box-shadow: 0 12px 32px rgba(20, 119, 106, 0.08);
+        margin-bottom: 34px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .composer-top {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-height: 44px;
+      }
+
+      .pdf-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 18px;
+        border-radius: 14px;
+        background: var(--ll-accent-soft);
+        border: 2px solid #f2cfa0;
+        color: var(--ll-accent-ink);
+        font-size: 21px;
+        font-weight: 800;
+      }
+
+      .composer-placeholder {
+        font-size: 24px;
+        font-weight: 600;
+        color: var(--ll-muted);
+      }
+
+      .composer-bottom {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .plus-btn {
+        width: 46px;
+        height: 46px;
+        border-radius: 50%;
+        background: var(--ll-brand);
+        color: #ffffff;
+        font-size: 28px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .composer-right {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .pipe-pill {
+        background: var(--ll-brand-soft);
+        color: var(--ll-brand-deep);
+        padding: 8px 20px;
+        border-radius: 999px;
+        font-size: 20px;
+        font-weight: 800;
+      }
+
+      .send-btn {
+        padding: 10px 26px;
+        border-radius: 999px;
+        background: var(--ll-brand);
+        color: #ffffff;
+        font-size: 21px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .cards-label {
+        font-size: 21px;
+        font-weight: 700;
+        color: var(--ll-muted);
+        margin-bottom: 18px;
+      }
+
+      .cards-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 20px;
+        width: 1120px;
+      }
+
+      .ll-card {
+        border-radius: 20px;
+        padding: 22px 22px;
+        border: 2px solid var(--ll-line);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .ll-card-mint { background: var(--ll-brand-soft); border-color: #bfe4d8; }
+      .ll-card-amber { background: var(--ll-accent-soft); border-color: #f3d4a7; }
+      .ll-card-lilac { background: var(--ll-lilac-soft); border-color: #dcd0f2; }
+      .ll-card-sky { background: var(--ll-sky-soft); border-color: #c9dcf7; }
+
+      .ll-card-icon { font-size: 30px; }
+      .ll-card-title { font-size: 23px; font-weight: 900; color: var(--ll-ink); }
+      .ll-card-hint { font-size: 18px; font-weight: 600; color: var(--ll-muted); line-height: 1.35; }
+
+      .sim-cursor {
+        position: absolute;
+        width: 34px;
+        height: 34px;
+        z-index: 20;
+        pointer-events: none;
+        filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.22));
+      }
+
+      /* ---------------- SCENE 3: SUMMARY & CODE CITATIONS ---------------- */
+      .s3-layout {
+        display: grid;
+        grid-template-columns: 1.15fr 0.85fr;
+        gap: 48px;
+        width: 1640px;
+        align-items: center;
+      }
+
+      .chat-card {
+        background: var(--ll-surface);
+        border: 2.5px solid var(--ll-line);
+        border-radius: 28px;
+        padding: 40px 44px;
+        box-shadow: 0 22px 54px rgba(50, 46, 61, 0.09);
+      }
+
+      .chat-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 24px;
+        padding-bottom: 18px;
+        border-bottom: 2px solid var(--ll-line);
+      }
+
+      .chat-card-title {
+        font-size: 34px;
+        font-weight: 900;
+        color: var(--ll-brand-deep);
+      }
+
+      .page-tag {
+        background: var(--ll-brand-soft);
+        color: var(--ll-brand-deep);
+        padding: 8px 18px;
+        border-radius: 999px;
+        font-size: 20px;
+        font-weight: 800;
+      }
+
+      .summary-block {
+        background: var(--ll-paper);
+        border: 1.5px solid var(--ll-line);
+        border-radius: 18px;
+        padding: 18px 24px;
+        margin-bottom: 16px;
+      }
+
+      .summary-block h3 {
+        font-size: 22px;
+        font-weight: 900;
+        color: var(--ll-brand-deep);
+        margin-bottom: 6px;
+      }
+
+      .summary-block p {
+        font-size: 21px;
+        font-weight: 600;
+        color: var(--ll-ink);
+        line-height: 1.45;
+      }
+
+      .source-lock-bar {
+        margin-top: 18px;
+        padding: 16px 22px;
+        border-radius: 16px;
+        background: var(--ll-brand);
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 22px;
+        font-weight: 800;
+      }
+
+      .s3-callout {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+
+      .s3-kicker {
+        display: inline-block;
+        align-self: flex-start;
+        padding: 8px 20px;
+        border-radius: 999px;
+        background: var(--ll-accent-soft);
+        color: var(--ll-accent-ink);
+        font-size: 22px;
+        font-weight: 800;
+      }
+
+      .s3-title {
+        font-size: 62px;
+        font-weight: 900;
+        line-height: 1.12;
+        letter-spacing: -0.025em;
+        color: var(--ll-ink);
+      }
+
+      .s3-title .brand {
+        color: var(--ll-brand);
+      }
+
+      .s3-desc {
+        font-size: 27px;
+        font-weight: 600;
+        color: var(--ll-muted);
+        line-height: 1.48;
+      }
+
+      .verify-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        align-self: flex-start;
+        padding: 14px 24px;
+        border-radius: 16px;
+        background: var(--ll-surface);
+        border: 2px solid #bfe4d8;
+        font-size: 22px;
+        font-weight: 800;
+        color: var(--ll-brand-deep);
+      }
+
+      /* ---------------- SCENE 4: QUIZ & VERIFICATION ---------------- */
+      .s4-wrap {
+        width: 1280px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 28px;
+      }
+
+      .s4-top {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .s4-badge {
+        padding: 10px 24px;
+        border-radius: 999px;
+        background: var(--ll-lilac-soft);
+        color: var(--ll-ink);
+        border: 2px solid #dcd0f2;
+        font-size: 23px;
+        font-weight: 800;
+      }
+
+      .quiz-card {
+        position: relative;
+        width: 100%;
+        background: var(--ll-surface);
+        border: 2.5px solid var(--ll-line);
+        border-radius: 30px;
+        padding: 42px 48px;
+        box-shadow: 0 24px 60px rgba(50, 46, 61, 0.1);
+      }
+
+      .quiz-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 20px;
+        font-size: 24px;
+        font-weight: 800;
+        color: var(--ll-brand-deep);
+      }
+
+      .quiz-q {
+        font-size: 34px;
+        font-weight: 800;
+        color: var(--ll-ink);
+        line-height: 1.35;
+        margin-bottom: 28px;
+      }
+
+      .quiz-options {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 18px;
+        margin-bottom: 24px;
+      }
+
+      .quiz-opt {
+        padding: 20px 24px;
+        border-radius: 18px;
+        background: var(--ll-paper);
+        border: 2px solid var(--ll-line);
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--ll-ink);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .quiz-opt .opt-key {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: var(--ll-surface);
+        border: 2px solid var(--ll-line);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 900;
+        color: var(--ll-ink);
+      }
+
+      .quiz-opt.is-selected {
+        background: var(--ll-brand-soft);
+        border-color: var(--ll-brand);
+        color: var(--ll-brand-deep);
+      }
+
+      .quiz-opt.is-selected .opt-key {
+        background: var(--ll-brand);
+        border-color: var(--ll-brand);
+        color: #ffffff;
+      }
+
+      .quiz-feedback {
+        padding: 20px 28px;
+        border-radius: 18px;
+        background: var(--ll-brand);
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 26px;
+        font-weight: 800;
+      }
+
+      .quiz-src-tag {
+        background: rgba(255, 255, 255, 0.2);
+        padding: 8px 18px;
+        border-radius: 999px;
+        font-size: 22px;
+        font-weight: 800;
+        color: #ffffff;
+      }
+
+      /* ---------------- SCENE 5: OUTRO ---------------- */
+      .s5-logo {
+        font-size: 120px;
+        font-weight: 900;
+        letter-spacing: -0.035em;
+        color: var(--ll-brand-deep);
+        margin-bottom: 20px;
+        text-align: center;
+      }
+
+      .s5-tagline {
+        font-size: 40px;
+        font-weight: 700;
+        color: var(--ll-ink);
+        text-align: center;
+        max-width: 1180px;
+        line-height: 1.35;
+        margin-bottom: 44px;
+      }
+
+      .s5-stack {
+        display: flex;
+        gap: 18px;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .stack-pill {
+        padding: 14px 28px;
+        border-radius: 999px;
+        background: var(--ll-surface);
+        border: 2px solid var(--ll-line);
+        font-size: 24px;
+        font-weight: 800;
+        color: var(--ll-ink);
+      }
+
+      .stack-pill.brand {
+        background: var(--ll-brand-soft);
+        border-color: #bfe4d8;
+        color: var(--ll-brand-deep);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="20"
+      data-width="1920"
+      data-height="1080"
+    >
+      <!-- Ambient paper glows -->
+      <div class="bg-glow-mint" data-layout-allow-overflow></div>
+      <div class="bg-glow-lilac" data-layout-allow-overflow></div>
+      <div class="bg-glow-amber" data-layout-allow-overflow></div>
+
+      <!-- SCENE 1: HOOK (0.0s - 3.5s) -->
+      <section id="scene-1" class="clip scene" data-start="0" data-duration="3.5" data-track-index="0">
+        <div class="s1-eyebrow">Asisten Belajar PDF Lokal</div>
+        <h1 class="s1-headline">
+          Laptop 8 GB. Tanpa GPU.<br />
+          <span class="accent">100% Offline.</span>
+        </h1>
+        <p class="s1-sub">
+          Asisten belajar PDF di laptop sendiri.
+        </p>
+        <div class="s1-pills">
+          <div class="spec-pill" id="s1-pill-1"><span class="dot"></span>RAM ~4,8 GB</div>
+          <div class="spec-pill" id="s1-pill-2"><span class="dot"></span>Qwen3 4B</div>
+        </div>
+      </section>
+
+      <!-- SCENE 2: UI HOME + UPLOAD (3.5s - 7.5s) -->
+      <section id="scene-2" class="clip scene" data-start="3.5" data-duration="4.0" data-track-index="0">
+        <div class="browser-frame" id="s2-browser">
+          <div class="browser-topbar" data-layout-ignore>
+            <div class="traffic-dots"><span></span><span></span><span></span></div>
+            <div class="url-pill" data-layout-ignore>http://localhost:8080</div>
+            <div class="model-tag" data-layout-ignore>LocalLearn · Belajar</div>
+          </div>
+          <div class="home-body">
+            <h2 class="home-greeting" id="s2-greet">Halo! Selamat datang di LocalLearn 👋</h2>
+            <p class="home-sub" id="s2-sub">
+              Teman belajar dari PDF kamu, di laptop sendiri.
+            </p>
+            <div class="composer-box" id="s2-composer">
+              <div class="composer-top">
+                <div class="pdf-chip" id="s2-pdf">📄 Modul_Kokurikuler.pdf</div>
+                <div class="composer-placeholder" id="s2-prompt">ringkas hlm 1-3</div>
+              </div>
+              <div class="composer-bottom">
+                <div class="plus-btn">+</div>
+                <div class="composer-right">
+                  <div class="pipe-pill">LocalLearn · Belajar</div>
+                  <div class="send-btn" id="s2-send">Kirim →</div>
+                </div>
+              </div>
+            </div>
+            <p class="cards-label">Unggah PDF lewat tombol +, lalu pilih kegiatannya:</p>
+            <div class="cards-grid">
+              <div class="ll-card ll-card-mint" id="s2-c1">
+                <span class="ll-card-icon">📄</span>
+                <span class="ll-card-title">Ringkas materi</span>
+                <span class="ll-card-hint">Tanpa perlu sebut halaman</span>
+              </div>
+              <div class="ll-card ll-card-amber" id="s2-c2">
+                <span class="ll-card-icon">✏️</span>
+                <span class="ll-card-title">Latihan kuis</span>
+                <span class="ll-card-hint">Pilihan ganda + kunci</span>
+              </div>
+              <div class="ll-card ll-card-lilac" id="s2-c3">
+                <span class="ll-card-icon">🧠</span>
+                <span class="ll-card-title">Active recall</span>
+                <span class="ll-card-hint">Diuji satu per satu, tanpa kunci</span>
+              </div>
+              <div class="ll-card ll-card-sky" id="s2-c4">
+                <span class="ll-card-icon">🌐</span>
+                <span class="ll-card-title">Kurang lengkap?</span>
+                <span class="ll-card-hint">Tambah penjelasan dari internet</span>
+              </div>
+            </div>
+
+            <svg class="sim-cursor" id="s2-cursor" viewBox="0 0 24 24" fill="none">
+              <path d="M5 3L19 12L12 14L9 21L5 3Z" fill="#322e3d" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 3: SUMMARY & CODE CITATIONS (7.5s - 12.5s) -->
+      <section id="scene-3" class="clip scene" data-start="7.5" data-duration="5.0" data-track-index="0">
+        <div class="s3-layout">
+          <div class="chat-card" id="s3-card">
+            <div class="chat-card-header">
+              <div class="chat-card-title"># Ringkasan hlm 1–3</div>
+              <div class="page-tag">Modul_Kokurikuler.pdf</div>
+            </div>
+            <div class="summary-block" id="s3-b1">
+              <h3>Peta Konsep</h3>
+              <p>Alur kegiatan proyek lintas mata pelajaran dan peran tiap kelompok.</p>
+            </div>
+            <div class="summary-block" id="s3-b2">
+              <h3>Poin Inti</h3>
+              <p>Setiap tahapan disusun per 3 halaman lalu digabung, dengan hasil tersimpan di cache lokal.</p>
+            </div>
+            <div class="summary-block" id="s3-b3">
+              <h3>Daftar Istilah</h3>
+              <p>Asesmen formatif, rubrik observasi, dan refleksi terbimbing.</p>
+            </div>
+            <div class="source-lock-bar" id="s3-lock">
+              <span>&gt; Sumber: hlm 1–3</span>
+              <span>Terverifikasi Kode ✓</span>
+            </div>
+          </div>
+
+          <div class="s3-callout">
+            <div class="s3-kicker" id="s3-kicker">Aturan Keras LocalLearn</div>
+            <h2 class="s3-title" id="s3-title">
+              Sitasi ditempel oleh <span class="brand">kode</span>, bukan dikarang model.
+            </h2>
+            <p class="s3-desc" id="s3-desc">
+              Teks diekstrak per halaman oleh <strong>pymupdf</strong>. Soal atau kutipan yang tidak cocok dengan teks halaman langsung dibuang.
+            </p>
+            <div class="verify-badge" id="s3-badge">
+              <span>✓</span>
+              <span>pymupdf · verifikasi kutipan 0,86</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 4: QUIZ & VERIFICATION (12.5s - 16.5s) -->
+      <section id="scene-4" class="clip scene" data-start="12.5" data-duration="4.0" data-track-index="0">
+        <div class="s4-wrap">
+          <div class="s4-top" id="s4-top">
+            <div class="s4-badge">Pilihan Ganda &amp; Active Recall</div>
+          </div>
+          <div class="quiz-card" id="s4-card">
+            <div class="quiz-meta">
+              <span>Soal 1/5 · sumber hlm 4</span>
+              <span>Maks. 5 soal · wajib lolos verifikasi</span>
+            </div>
+            <div class="quiz-q">
+              Apa langkah pertama sebelum menyusun rubrik observasi proyek?
+            </div>
+            <div class="quiz-options">
+              <div class="quiz-opt"><span class="opt-key">A</span>Menentukan nilai akhir siswa</div>
+              <div class="quiz-opt"><span class="opt-key">B</span>Membagi kelompok secara acak</div>
+              <div class="quiz-opt" id="s4-opt-c"><span class="opt-key">C</span>Menetapkan indikator capaian yang terukur</div>
+              <div class="quiz-opt"><span class="opt-key">D</span>Mengunggah laporan ke server</div>
+            </div>
+            <div class="quiz-feedback" id="s4-feedback">
+              <span>✅ Benar — kuncinya C. Indikator terukur jadi dasar rubrik.</span>
+              <span class="quiz-src-tag">&gt; Sumber: hlm 4</span>
+            </div>
+
+            <svg class="sim-cursor" id="s4-cursor" viewBox="0 0 24 24" fill="none">
+              <path d="M5 3L19 12L12 14L9 21L5 3Z" fill="#322e3d" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 5: OUTRO (16.5s - 20.0s) -->
+      <section id="scene-5" class="clip scene" data-start="16.5" data-duration="3.5" data-track-index="0">
+        <h1 class="s5-logo" id="s5-logo">LocalLearn</h1>
+        <p class="s5-tagline" id="s5-tagline">
+          Teman belajar dari PDF kamu. Semuanya di laptop sendiri.
+        </p>
+        <div class="s5-stack" id="s5-stack">
+          <div class="stack-pill brand">Ollama</div>
+          <div class="stack-pill brand">Qwen3 4B Q4_K_M</div>
+          <div class="stack-pill">Open WebUI</div>
+          <div class="stack-pill">Lisensi MIT</div>
+        </div>
+      </section>
+
+      <!-- AUDIO LAYER -->
+      <audio
+        id="bg-music"
+        data-start="0"
+        data-duration="20"
+        data-track-index="10"
+        data-volume="0.32"
+        src="assets/music/happy-beats-business-moves-vol-1-by-ende-dot-app.mp3"
+      ></audio>
+      <audio id="sfx-s1-pills" data-start="1.15" data-duration="0.11" data-track-index="11" data-volume="0.65" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="sfx-s2-pdf" data-start="4.25" data-duration="0.19" data-track-index="12" data-volume="0.65" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="sfx-s2-click" data-start="5.55" data-duration="0.06" data-track-index="13" data-volume="0.72" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sfx-s3-reveal" data-start="7.55" data-duration="0.19" data-track-index="14" data-volume="0.65" src="assets/sfx/impact/impactSoft_medium_001.ogg"></audio>
+      <audio id="sfx-s3-lock" data-start="9.65" data-duration="0.11" data-track-index="15" data-volume="0.68" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="sfx-s4-click" data-start="13.85" data-duration="0.01" data-track-index="16" data-volume="0.70" src="assets/sfx/interface/click_003.ogg"></audio>
+      <audio id="sfx-s4-win" data-start="14.15" data-duration="1.2" data-track-index="17" data-volume="0.68" src="assets/sfx/impact/impactBell_heavy_000.ogg"></audio>
+      <audio id="sfx-s5-logo" data-start="16.95" data-duration="0.15" data-track-index="18" data-volume="0.72" src="assets/sfx/impact/impactSoft_medium_004.ogg"></audio>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // Subtle deterministic beat-synced background breath (120.19 BPM -> ~0.50s per beat)
+      for (let t = 0; t < 20; t += 0.5) {
+        tl.to(".bg-glow-mint", { scale: 1.045, opacity: 0.95, duration: 0.22, ease: "sine.out" }, t);
+        tl.to(".bg-glow-mint", { scale: 1.0, opacity: 0.82, duration: 0.26, ease: "sine.in" }, t + 0.22);
+        tl.to(".bg-glow-lilac", { scale: 1.035, opacity: 0.92, duration: 0.22, ease: "sine.out" }, t);
+        tl.to(".bg-glow-lilac", { scale: 1.0, opacity: 0.8, duration: 0.26, ease: "sine.in" }, t + 0.22);
+      }
+
+      // ---------------- SCENE 1: HOOK (0.0s - 3.5s) ----------------
+      tl.set("#scene-1", { opacity: 1 }, 0);
+      tl.fromTo(".s1-eyebrow", { y: 0, opacity: 1 }, { y: 0, opacity: 1, duration: 0.25 }, 0);
+      tl.fromTo(".s1-headline", { scale: 0.98, opacity: 1 }, { scale: 1, opacity: 1, duration: 0.35, ease: "power2.out" }, 0);
+      tl.fromTo(".s1-sub", { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 0.35);
+      tl.fromTo(
+        ["#s1-pill-1", "#s1-pill-2"],
+        { y: 22, opacity: 0, scale: 0.94 },
+        { y: 0, opacity: 1, scale: 1, duration: 0.35, stagger: 0.16, ease: "back.out(1.4)" },
+        1.15
+      );
+      tl.to("#scene-1", { opacity: 0, y: -24, duration: 0.3, ease: "power2.in" }, 3.2);
+
+      // ---------------- SCENE 2: UI HOME + UPLOAD (3.5s - 7.5s) ----------------
+      tl.fromTo("#scene-2", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 3.5);
+      tl.fromTo("#s2-greet", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 3.65);
+      tl.fromTo("#s2-sub", { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 3.8);
+      tl.fromTo("#s2-composer", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 3.95);
+      tl.fromTo("#s2-pdf", { scale: 0.8, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.3, ease: "back.out(1.6)" }, 4.25);
+      tl.fromTo("#s2-prompt", { opacity: 0 }, { opacity: 1, duration: 0.25 }, 4.55);
+
+      // beat-grid: card 1 at 4.53s, card 2 at 5.03s, card 3 at 5.53s, card 4 at 6.03s
+      tl.fromTo("#s2-c1", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power2.out" }, 4.53);
+      tl.fromTo("#s2-c2", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power2.out" }, 5.03);
+      tl.fromTo("#s2-c3", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power2.out" }, 5.53);
+      tl.fromTo("#s2-c4", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3, ease: "power2.out" }, 6.03);
+
+      // Cursor clicks Send at 5.60s
+      tl.fromTo("#s2-cursor", { x: 960, y: 480, opacity: 0 }, { x: 1185, y: 318, opacity: 1, duration: 0.55, ease: "power2.inOut" }, 4.95);
+      tl.to("#s2-send", { scale: 0.92, duration: 0.1, ease: "power2.out" }, 5.58);
+      tl.to("#s2-send", { scale: 1, duration: 0.15, ease: "back.out(2)" }, 5.68);
+      tl.to("#scene-2", { opacity: 0, y: -20, duration: 0.3, ease: "power2.in" }, 7.2);
+
+      // ---------------- SCENE 3: SUMMARY & CODE CITATIONS (7.5s - 12.5s) ----------------
+      tl.fromTo("#scene-3", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 7.5);
+      tl.fromTo("#s3-kicker", { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3 }, 7.65);
+      tl.fromTo("#s3-title", { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: "power3.out" }, 7.8);
+      tl.fromTo("#s3-desc", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35 }, 8.1);
+      tl.fromTo("#s3-badge", { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35 }, 8.35);
+
+      tl.fromTo("#s3-b1", { x: -18, opacity: 0 }, { x: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 8.1);
+      tl.fromTo("#s3-b2", { x: -18, opacity: 0 }, { x: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 8.6);
+      tl.fromTo("#s3-b3", { x: -18, opacity: 0 }, { x: 0, opacity: 1, duration: 0.35, ease: "power2.out" }, 9.1);
+      tl.fromTo("#s3-lock", { y: 16, opacity: 0, scale: 0.96 }, { y: 0, opacity: 1, scale: 1, duration: 0.35, ease: "back.out(1.4)" }, 9.65);
+      tl.to("#scene-3", { opacity: 0, y: -20, duration: 0.3, ease: "power2.in" }, 12.2);
+
+      // ---------------- SCENE 4: QUIZ & VERIFICATION (12.5s - 16.5s) ----------------
+      tl.fromTo("#scene-4", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.35, ease: "power3.out" }, 12.5);
+      tl.fromTo("#s4-top", { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.3 }, 12.65);
+      tl.fromTo("#s4-card", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35 }, 12.75);
+      tl.fromTo("#s4-cursor", { x: 920, y: 430, opacity: 0 }, { x: 340, y: 345, opacity: 1, duration: 0.55, ease: "power2.inOut" }, 13.25);
+      tl.to("#s4-opt-c", {
+        backgroundColor: "#e2f3ee",
+        borderColor: "#14776a",
+        color: "#0e5a50",
+        scale: 1.02,
+        duration: 0.2,
+        ease: "power2.out"
+      }, 13.85);
+      tl.to("#s4-opt-c .opt-key", {
+        backgroundColor: "#14776a",
+        borderColor: "#14776a",
+        color: "#ffffff",
+        duration: 0.2
+      }, 13.85);
+      tl.fromTo("#s4-feedback", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "back.out(1.4)" }, 14.15);
+      tl.to("#scene-4", { opacity: 0, duration: 0.3, ease: "power2.in" }, 16.2);
+
+      // ---------------- SCENE 5: OUTRO (16.5s - 20.0s) ----------------
+      tl.fromTo("#scene-5", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 16.5);
+      // beat-locked: 17.02s
+      tl.fromTo("#s5-logo", { y: 26, scale: 0.92, opacity: 0 }, { y: 0, scale: 1, opacity: 1, duration: 0.45, ease: "back.out(1.4)" }, 17.02);
+      tl.fromTo("#s5-tagline", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: "power2.out" }, 17.35);
+      tl.fromTo("#s5-stack", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: "power2.out" }, 17.7);
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
