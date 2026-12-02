@@ -35,7 +35,12 @@ set "WEBUI_NAME=LocalLearn"
 REM Kartu saran di layar awal: supaya pengguna baru langsung tahu harus apa.
 set "DEFAULT_PROMPT_SUGGESTIONS=[{"title":["Unggah PDF, lalu ringkas","bab yang mau diujikan"],"content":"ringkas hlm 1-3"},{"title":["Buatkan kuis pilihan ganda","dari materi yang saya unggah"],"content":"kuis hlm 1-3"},{"title":["Active recall","uji saya tanpa melihat kunci"],"content":"active recall hlm 1-3"},{"title":["Masih kurang jelas?","Tambahkan penjelasan dari internet"],"content":"tambahkan penjelasan dari internet"}]"
 REM Pasang tema ramah-keluarga (custom.css, loader.js, font lokal). Idempoten.
-if exist "%VENV%\Scripts\python.exe" "%VENV%\Scripts\python.exe" scripts\install_theme.py >nul 2>nul
+REM Dua kali: sekali sebelum start, sekali lagi setelah server siap, karena
+REM Open WebUI menulis ulang sebagian berkas static saat boot.
+if exist "%VENV%\Scripts\python.exe" (
+  "%VENV%\Scripts\python.exe" scripts\install_theme.py >nul 2>nul
+  start "" /b "%VENV%\Scripts\python.exe" scripts\apply_theme_when_ready.py >nul 2>nul
+)
 set "BYPASS_EMBEDDING_AND_RETRIEVAL=true"
 REM Tanpa login: Open WebUI menganggap satu pengguna lokal dan langsung masuk.
 REM API tetap butuh token, tapi signin menerima apa saja — jadi tidak ada sandi

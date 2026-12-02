@@ -31,6 +31,13 @@ def main() -> int:
           "loader.js terpasang sama dengan berkas tema di repo")
     check((static / "locallearn" / "nunito.woff2").stat().st_size > 10000,
           "font Nunito terpasang lokal (tetap offline)")
+    # Open WebUI menghapus semua berkas di static/ setiap start lalu menyalin
+    # ulang dari frontend/static/, jadi sumber itu yang harus memuat tema.
+    source = static.parent / "frontend" / "static"
+    check((source / "custom.css").read_text(encoding="utf-8") == css,
+          "frontend/static/custom.css memuat tema (tahan restart)")
+    check((source / "loader.js").read_text(encoding="utf-8") == loader,
+          "frontend/static/loader.js memuat tema (tahan restart)")
     check((static / "locallearn" / "OFL.txt").is_file(),
           "lisensi font ikut disalin")
 

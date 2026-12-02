@@ -1984,10 +1984,15 @@ class Pipe:
     async def _mode_summary(
         self, prompt: str, pages: list[Page], file_hash: str, chat_id: str, client: _OllamaClient
     ) -> str:
-        first, last, range_note = _range_or_whole(prompt, pages)
-        if parse_page_range(prompt, pages) is None:
-            first, last = _default_range(pages)
-            range_note = ""
+        if parse_page_range(prompt, pages) is not None:
+            first, last, range_note = _range_or_whole(prompt, pages)
+        else:
+            section = _section_range(prompt, pages)
+            if section:
+                first, last, range_note = section
+            else:
+                first, last = _default_range(pages)
+                range_note = ""
 
         selected = [p for p in pages if first <= p.number <= last]
 
@@ -2214,6 +2219,10 @@ class Pipe:
         # session already chose instead of silently jumping to the whole book.
         if spec:
             first, last, _quiz_range_note = _range_or_whole(prompt, pages)
+            explicit_range = True
+        elif (section := _section_range(prompt, pages)):
+            # "kuis day 1-3": sections named in the document, not page numbers.
+            first, last = section[0], section[1]
             explicit_range = True
         elif state.get("file") == file_hash and state.get("range"):
             first, last = state["range"]
@@ -2477,6 +2486,85 @@ def _answer_letter(prompt: str) -> str:
 def _default_range(pages: list[Page]) -> tuple[int, int]:
     body = _body_pages(pages)
     return body[0].number, body[min(SUMMARY_GROUP_PAGES - 1, len(body) - 1)].number
+
+
+# Sections a learner names instead of pages: "day 1-3", "hari ke-2", "bab 4".
+_SECTION_RE = re.compile(
+    r"\b(day|hari|bab|bagian|chapter|sesi|pertemuan|pekan|minggu)\b"
+    r"\s*(?:ke[-\s]?)?(\d{1,3})"
+    r"(?:\s*(?:-|–|s/d|s\.d\.|sampai|hingga|to)\s*(?:ke[-\s]?)?(\d{1,3}))?",
+    re.I,
+)
+
+
+def _heading_score(text: str, pattern: re.Pattern) -> int:
+    """How strongly this page looks like the section's own page.
+
+    3 = an uppercase heading line of its own ("DAY 2 “CREATE”"), which is how
+    these modules lay it out; 2 = the heading opens a line; 1 = mentioned in
+    prose ("perancangan pada Day 2"); 0 = absent. Picking by score keeps a page
+    that merely talks about Day 2 from being mistaken for Day 2 itself.
+    """
+    score = 0
+    for line in text.splitlines():
+        if pattern.search(line):
+            score = max(score, 1)
+            if pattern.match(line.lstrip()):
+                score = max(score, 2)
+                if line.upper() == line:
+                    return 3
+    return score
+
+
+def _heading_starts(text: str, pattern: re.Pattern) -> bool:
+    return _heading_score(text, pattern) >= 2
+
+
+def _section_range(prompt: str, pages: list[Page]) -> tuple[int, int, str] | None:
+    """Resolve "day 1-3" / "bab 2" to the pages that actually carry that heading.
+
+    A module names its sections ("DAY 1 — DISCOVER") instead of numbering them
+    like the PDF does, so a request for "day 1-3" used to fall back to the first
+    default pages (cover, identity sheet) and read as a refusal.
+    """
+    match = _SECTION_RE.search(_strip_attachment_markup(prompt))
+    if not match:
+        return None
+    word = match.group(1).lower()
+    start = int(match.group(2))
+    end = int(match.group(3) or start)
+    if end < start or end - start > 30:
+        return None
+
+    found: list[Page] = []
+    for n in range(start, end + 1):
+        heading = re.compile(rf"\b{re.escape(word)}\s*{n}\b", re.I)
+        scored = [(_heading_score(p.text, heading), p) for p in pages]
+        scored = [(score, p) for score, p in scored if score > 0]
+        if not scored:
+            return None  # the document does not use this numbering
+        best = max(score for score, _ in scored)
+        # Among equally strong candidates, the first one is where the section starts.
+        found.append(next(p for score, p in scored if score == best))
+    first_page = found[0]
+    last_page = found[-1]
+
+    # The last section usually runs until the next heading starts, so include
+    # those pages too; stop at the next section number, never past the document.
+    following = re.compile(rf"\b{re.escape(word)}\s*{end + 1}\b", re.I)
+    stop = next(
+        (
+            p.number for p in pages
+            if p.number > last_page.number and _heading_score(p.text, following) >= 2
+        ),
+        None,
+    )
+    upper = (stop - 1) if stop is not None else pages[-1].number
+    note = (
+        f"Rentang diambil dari judul di dokumen: {word.title()} {start}–{word.title()} {end} "
+        f"({_safe_inline(first_page.label, 24)}–{_safe_inline(last_page.label, 24)})."
+    )
+    return first_page.number, upper, note
 
 
 def _feedback_for(problems: list[str]) -> str:

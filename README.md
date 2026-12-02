@@ -359,3 +359,15 @@ Setelah ringkasan atau kuis, kamu bisa langsung bertanya tanpa mengunggah PDF la
   dijawab dari soal yang sedang berjalan.
 - PDF dan rentangnya diingat per percakapan di `~/.locallearn/sessions/`. Kalau file
   unggahannya dihapus, pesan berikutnya minta unggah ulang.
+
+## Menyebut judul, bukan halaman
+
+Kalau modulnya memakai judul bagian ("DAY 1 — DISCOVER", "BAB 3"), kamu tidak
+perlu mencari nomor halamannya:
+
+- `rangkum day 1-3` → memakai halaman yang memuat judul Day 1 sampai Day 3,
+  dan menyebutkan rentang yang dipilih di jawabannya.
+- `ringkas bab 2`, `kuis day 1-4` juga berlaku.
+- Nomor halaman tetap didahulukan: `ringkas hlm 9-11` selalu berarti halaman itu.
+- Kalau dokumen tidak memakai penomoran tersebut, sistem kembali ke perilaku
+  biasa (rentang default), bukan menebak.
