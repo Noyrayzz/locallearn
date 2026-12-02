@@ -1980,7 +1980,13 @@ class Pipe:
         state = _session_load(self.valves.CACHE_DIR, chat_id) or {}
         continue_from = state.get("next") if state.get("file") == file_hash else None
 
-        if parse_page_range(prompt, pages) is not None:
+        section = _section_range(prompt, pages)
+        if section:
+            # Checked before parse_page_range: "bab 2" contains the number 2,
+            # which the page parser otherwise reads as page 2 (the table of
+            # contents, on a module whose chapters start later).
+            first, last, range_note = section
+        elif parse_page_range(prompt, pages) is not None:
             first, last, range_note = _range_or_whole(prompt, pages)
         elif _is_continue(prompt) and continue_from:
             # "lanjut" alone: keep going from where the last summary stopped.
@@ -1993,12 +1999,8 @@ class Pipe:
                 f"{_safe_inline(chunk[-1].label, 24)})."
             )
         else:
-            section = _section_range(prompt, pages)
-            if section:
-                first, last, range_note = section
-            else:
-                first, last = _default_range(pages)
-                range_note = ""
+            first, last = _default_range(pages)
+            range_note = ""
 
         selected = [p for p in pages if first <= p.number <= last]
 
@@ -2240,12 +2242,13 @@ class Pipe:
 
         # A follow-up like "lanjut" carries no range. Keep studying the range the
         # session already chose instead of silently jumping to the whole book.
-        if spec:
-            first, last, _quiz_range_note = _range_or_whole(prompt, pages)
-            explicit_range = True
-        elif (section := _section_range(prompt, pages)):
-            # "kuis day 1-3": sections named in the document, not page numbers.
+        section = _section_range(prompt, pages)
+        if section:
+            # "kuis bab 2" is chapters, not page 2.
             first, last = section[0], section[1]
+            explicit_range = True
+        elif spec:
+            first, last, _quiz_range_note = _range_or_whole(prompt, pages)
             explicit_range = True
         elif state.get("file") == file_hash and state.get("range"):
             first, last = state["range"]
@@ -2333,7 +2336,12 @@ class Pipe:
             f"{chr(65 + question['answer_index'])}. "
             f"{_safe_text(question['options'][question['answer_index']])}"
         )
-        verdict = "✅ Benar." if correct else f"❌ Salah — kuncinya **{key_line}**"
+        # Show the key either way: a correct answer still benefits from seeing
+        # the option text it maps to (and "benar" alone gives nothing to review).
+        verdict = (
+            f"✅ Benar — kuncinya **{key_line}**" if correct
+            else f"❌ Salah — kuncinya **{key_line}**"
+        )
 
         state.setdefault("answers", []).append(
             {"q": index, "choice": choice, "correct": correct}

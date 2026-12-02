@@ -75,6 +75,23 @@ def main() -> int:
     check("a document without that numbering falls back honestly",
           pipe._section_range("ringkas bab 7", pages) is None, "")
 
+    # A table of contents lists "BAB 2 ... 6". The number must not be read as
+    # page 2 when the learner clearly means the chapter.
+    toc = [
+        pipe.Page(number=0, label="hlm 1", text="DAFTAR ISI", kind="toc"),
+        pipe.Page(number=1, label="hlm 2",
+                  text="DAFTAR ISI\nBAB 2 Subsektor Ekonomi Kreatif ....... 6", kind="toc"),
+        pipe.Page(number=5, label="hlm 6",
+                  text="BAB 2 SUBSEKTOR EKONOMI KREATIF\nAda 17 subsektor.", kind="body"),
+        pipe.Page(number=8, label="hlm 9",
+                  text="BAB 3 PEMASARAN DIGITAL\nEmpat kanal utama.", kind="body"),
+    ]
+    chapter = pipe._section_range("rangkum bab 2", toc)
+    check("'rangkum bab 2' means the chapter, not page 2",
+          chapter is not None and chapter[0] == 5, str(chapter[:2]) if chapter else "None")
+    check("the table of contents is not chosen as the chapter",
+          chapter is not None and chapter[0] != 1, str(chapter[0]) if chapter else "None")
+
     # End to end through summary mode: the reply must cover the days, not the cover.
     root = pathlib.Path(os.environ["TMPDIR"]) / "ll-sections"
     shutil.rmtree(root, ignore_errors=True)

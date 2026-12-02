@@ -4,8 +4,7 @@ Asisten belajar **offline** untuk laptop 8 GB tanpa GPU. Unggah PDF materi, dapa
 ringkasan per bagian dan kuis latihan — dengan **nomor halaman dan kutipan yang
 ditempel oleh kode, bukan dikarang model**.
 
-Dibangun di atas [Ollama](https://ollama.com) + [Open WebUI](https://openwebui.com)
-**tanpa fork**. Setelah instalasi, tidak ada satu pun permintaan yang keluar ke internet.
+Dibangun di atas [Ollama](https://ollama.com) + [Open WebUI](https://openwebui.com). Setelah instalasi, tidak ada satu pun permintaan yang keluar ke internet.
 
 ![MIT](https://img.shields.io/badge/lisensi-MIT-14776a)
 ![Python](https://img.shields.io/badge/Python-3.12-14776a)
